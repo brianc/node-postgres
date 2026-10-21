@@ -438,6 +438,10 @@ class Client extends EventEmitter {
     if (activeQuery.name) {
       delete this.connection.submittedNamedStatements[activeQuery.name]
     }
+    const severity = msg.severityNonLocalized || msg.severity
+    if (severity === 'FATAL' || severity === 'PANIC') {
+      this._queryable = false
+    }
     activeQuery.handleError(msg, this.connection)
   }
 
