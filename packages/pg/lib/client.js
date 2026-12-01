@@ -404,6 +404,9 @@ class Client extends EventEmitter {
     }
     this._connectionError = true
     clearTimeout(this.connectionTimeoutHandle)
+    if (this.connection.stream && typeof this.connection.stream.destroy === 'function') {
+      this.connection.stream.destroy()
+    }
     if (this._connectionCallback) {
       return this._connectionCallback(err)
     }
