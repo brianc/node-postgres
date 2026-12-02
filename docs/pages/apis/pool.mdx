@@ -123,6 +123,21 @@ console.log(result.rows[0].name) // brianc
 
 Notice in the example above there is no need to check out or release a client. The pool is doing the acquiring and releasing internally. I find `pool.query` to be a handy shortcut in many situations and I use it exclusively unless I need a transaction.
 
+Pass an `AbortSignal` on a query config object to stop waiting for a client if the pool is full:
+
+```js
+import { Pool } from 'pg'
+
+const pool = new Pool()
+
+// rejects if no client frees up within 5 seconds
+const result = await pool.query({
+  text: 'SELECT $1::text as name',
+  values: ['brianc'],
+  signal: AbortSignal.timeout(5000),
+})
+```
+
 <Alert>
   <div>
     Do <strong>not</strong> use <code>pool.query</code> if you are using a transaction.
