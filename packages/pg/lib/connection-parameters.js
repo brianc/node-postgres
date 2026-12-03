@@ -49,6 +49,14 @@ const add = function (params, config, paramName) {
   }
 }
 
+// libpq has no connection keyword for these settings: `options` is the only way to set them when the
+// connection starts, which is what the JavaScript client does with startup parameters
+const addTimeoutOption = function (options, config, paramName) {
+  if (config[paramName]) {
+    options.push('-c ' + paramName + '=' + parseInt(config[paramName], 10))
+  }
+}
+
 class ConnectionParameters {
   constructor(config) {
     // if a string is passed, it is a raw connection string so we parse it into a config
@@ -148,7 +156,15 @@ class ConnectionParameters {
     add(params, this, 'application_name')
     add(params, this, 'fallback_application_name')
     add(params, this, 'connect_timeout')
-    add(params, this, 'options')
+
+    // the timeouts go after the user's options, so they take precedence as they do with the JavaScript client
+    const options = this.options ? [this.options] : []
+    addTimeoutOption(options, this, 'statement_timeout')
+    addTimeoutOption(options, this, 'lock_timeout')
+    addTimeoutOption(options, this, 'idle_in_transaction_session_timeout')
+    if (options.length) {
+      params.push('options=' + quoteParamValue(options.join(' ')))
+    }
 
     const ssl = typeof this.ssl === 'object' ? this.ssl : this.ssl ? { sslmode: this.ssl } : {}
     add(params, ssl, 'sslmode')

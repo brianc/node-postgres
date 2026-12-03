@@ -187,6 +187,73 @@ suite.test('builds simple string', async function () {
   })
 })
 
+suite.test('builds string with timeouts for the native client', function () {
+  const config = {
+    user: 'brian',
+    password: 'xyz',
+    host: '/tmp/',
+    port: 888,
+    database: 'bam',
+    statement_timeout: 5000,
+    lock_timeout: '6000',
+    idle_in_transaction_session_timeout: 7000.7,
+  }
+  const subject = new ConnectionParameters(config)
+  subject.getLibpqConnectionString(
+    assert.calls(function (err, constring) {
+      assert(!err)
+      assert.ok(
+        constring.includes(
+          "options='-c statement_timeout=5000 -c lock_timeout=6000 -c idle_in_transaction_session_timeout=7000'"
+        ),
+        constring + ' did not contain the timeouts'
+      )
+    })
+  )
+})
+
+suite.test('builds string with options and timeouts for the native client', function () {
+  const config = {
+    user: 'brian',
+    password: 'xyz',
+    host: '/tmp/',
+    port: 888,
+    database: 'bam',
+    statement_timeout: 5000,
+    options: '-c geqo=off -c statement_timeout=1000',
+  }
+  const subject = new ConnectionParameters(config)
+  subject.getLibpqConnectionString(
+    assert.calls(function (err, constring) {
+      assert(!err)
+      // the dedicated setting comes last, so it wins over the same setting in options
+      assert.ok(
+        constring.includes("options='-c geqo=off -c statement_timeout=1000 -c statement_timeout=5000'"),
+        constring + ' did not contain options followed by the timeouts'
+      )
+    })
+  )
+})
+
+suite.test('builds string with options only', function () {
+  const config = {
+    user: 'brian',
+    password: 'xyz',
+    host: '/tmp/',
+    port: 888,
+    database: 'bam',
+    options: '-c geqo=off',
+  }
+  const subject = new ConnectionParameters(config)
+  subject.getLibpqConnectionString(
+    assert.calls(function (err, constring) {
+      assert(!err)
+      assert.ok(constring.includes("options='-c geqo=off'"), constring + ' did not contain options')
+      assert.ok(!constring.includes('statement_timeout'), constring + ' contained a timeout that was not configured')
+    })
+  )
+})
+
 suite.test('builds dns string', async function () {
   const config = {
     user: 'brian',
