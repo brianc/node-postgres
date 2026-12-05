@@ -220,6 +220,48 @@ test('prepareValue: Uint8Array array prepared properly', function () {
   assert.strictEqual(out, '{\\\\xdead,\\\\xbeef}')
 })
 
+test('prepareValue: custom toPostgres returning Buffer in array prepared properly', function () {
+  const value = {
+    toPostgres: function () {
+      return Buffer.from([0, 128, 255])
+    },
+  }
+  assert.strictEqual(utils.prepareValue([value]), '{\\\\x0080ff}')
+  assert.strictEqual(utils.prepareValue([[value], [null, Buffer.from([1, 2])]]), '{{\\\\x0080ff},{NULL,\\\\x0102}}')
+})
+
+test('prepareValue: custom toPostgres returning typed-array view or DataView in array prepared properly', function () {
+  const backing = new Uint8Array([99, 0, 128, 255, 77])
+  const uint8Param = {
+    toPostgres: function () {
+      return backing.subarray(1, 4)
+    },
+  }
+  const dataViewParam = {
+    toPostgres: function () {
+      return new DataView(backing.buffer, 1, 3)
+    },
+  }
+  const emptyParam = {
+    toPostgres: function () {
+      return Buffer.alloc(0)
+    },
+  }
+  const nestedParam = {
+    toPostgres: function () {
+      return {
+        toPostgres: function () {
+          return Buffer.from('dead', 'hex')
+        },
+      }
+    },
+  }
+  assert.strictEqual(
+    utils.prepareValue([uint8Param, dataViewParam, emptyParam, nestedParam]),
+    '{\\\\x0080ff,\\\\x0080ff,\\\\x,\\\\xdead}'
+  )
+})
+
 test('prepareValue: objects with complex toPostgres prepared properly', function () {
   const customType = {
     toPostgres: function () {
