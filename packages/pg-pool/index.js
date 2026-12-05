@@ -18,9 +18,20 @@ class IdleItem {
 }
 
 class PendingItem {
-  constructor(callback) {
+  constructor(callback, origin) {
     this.callback = callback
+    // the callback `connect` was given, by which a waiter is withdrawn
+    this.origin = origin || callback
   }
+}
+
+function abortReason(signal) {
+  if (signal.reason !== undefined) {
+    return signal.reason
+  }
+  const err = new Error('This operation was aborted')
+  err.name = 'AbortError'
+  return err
 }
 
 function throwOnDoubleRelease() {
@@ -213,7 +224,7 @@ class Pool extends EventEmitter {
         response.callback(err, res, done)
       }
 
-      const pendingItem = new PendingItem(queueCallback)
+      const pendingItem = new PendingItem(queueCallback, response.callback)
 
       // set connection timeout on checking out an existing client
       const tid = setTimeout(() => {
@@ -223,6 +234,7 @@ class Pool extends EventEmitter {
         pendingItem.timedOut = true
         response.callback(new Error('timeout exceeded when trying to connect'))
       }, this.options.connectionTimeoutMillis)
+      pendingItem.timeoutId = tid
 
       if (tid.unref) {
         tid.unref()
@@ -446,7 +458,30 @@ class Pool extends EventEmitter {
     const response = promisify(this.Promise, cb)
     cb = response.callback
 
-    this.connect((err, client) => {
+    // an abort ends the wait for a client; once one is checked out, the query's own signal takes over
+    const signal = text && typeof text === 'object' ? text.signal : undefined
+    if (signal && signal.aborted) {
+      process.nextTick(() => cb(abortReason(signal)))
+      return response.result
+    }
+    let aborted = false
+    const onAbort = () => {
+      aborted = true
+      this._withdraw(checkout)
+      cb(abortReason(signal))
+    }
+
+    const checkout = (err, client) => {
+      if (signal) {
+        signal.removeEventListener('abort', onAbort)
+      }
+      if (aborted) {
+        // a client connected for this query after it was aborted goes straight back to the pool
+        if (client) {
+          client.release()
+        }
+        return
+      }
       if (err) {
         return cb(err)
       }
@@ -481,8 +516,21 @@ class Pool extends EventEmitter {
         client.release(err)
         return cb(err)
       }
-    })
+    }
+
+    if (signal) {
+      signal.addEventListener('abort', onAbort, { once: true })
+    }
+    this.connect(checkout)
     return response.result
+  }
+
+  // removes a waiter from the queue, as a connection timeout does
+  _withdraw(callback) {
+    const pendingItem = removeWhere(this._pendingQueue, (i) => i.origin === callback)
+    if (pendingItem) {
+      clearTimeout(pendingItem.timeoutId)
+    }
   }
 
   end(cb) {
