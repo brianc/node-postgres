@@ -4,6 +4,47 @@
 //Copyright (c) 2010-2014 Brian Carlson (brian.m.carlson@gmail.com)
 //MIT License
 
+function parseMultiHost(str) {
+  const schemeMatch = /^([a-z][a-z0-9+.-]*:\/\/)/i.exec(str)
+  if (!schemeMatch || /^socket:\/\//i.test(schemeMatch[1])) {
+    return null
+  }
+
+  const authStart = schemeMatch[1].length
+  const authEndMatch = /[/?#]/.exec(str.slice(authStart))
+  const authEnd = authEndMatch ? authStart + authEndMatch.index : str.length
+  const authority = str.slice(authStart, authEnd)
+  const atIndex = authority.lastIndexOf('@')
+  const hostStart = authStart + (atIndex === -1 ? 0 : atIndex + 1)
+  const hostSpec = str.slice(hostStart, authEnd)
+
+  if (!hostSpec.includes(',')) {
+    return null
+  }
+
+  const hosts = []
+  const ports = []
+  let hasPort = false
+
+  for (const entry of hostSpec.split(',')) {
+    const parsed = new URL('postgres://' + entry)
+    if (!parsed.hostname) {
+      throw new TypeError('Invalid URL')
+    }
+    hosts.push(decodeURIComponent(parsed.hostname.replace(/^\[(.+)\]$/, '$1')))
+    ports.push(parsed.port)
+    if (parsed.port) {
+      hasPort = true
+    }
+  }
+
+  return {
+    str: str.slice(0, hostStart) + '___DUMMY___' + str.slice(authEnd),
+    hosts,
+    ports: hasPort ? ports : '',
+  }
+}
+
 //parses a connection string
 function parse(str, options = {}) {
   //unix socket
@@ -17,17 +58,20 @@ function parse(str, options = {}) {
   const config = Object.create(null)
   let result
   let dummyHost = false
+  let multiHost
   if (/ |%[^a-f0-9]|%[a-f0-9][^a-f0-9]/i.test(str)) {
     // Ensure spaces are encoded as %20
     str = encodeURI(str).replace(/%25(\d\d)/g, '%$1')
   }
 
   try {
+    multiHost = parseMultiHost(str)
+    const urlStr = multiHost ? multiHost.str : str
     try {
-      result = new URL(str, 'postgres://base')
+      result = new URL(urlStr, 'postgres://base')
     } catch (e) {
       // The URL is invalid so try again with a dummy host
-      result = new URL(str.replace('@/', '@___DUMMY___/'), 'postgres://base')
+      result = new URL(urlStr.replace('@/', '@___DUMMY___/'), 'postgres://base')
       dummyHost = true
     }
   } catch (err) {
@@ -50,17 +94,23 @@ function parse(str, options = {}) {
     config.client_encoding = result.searchParams.get('encoding')
     return config
   }
-  const hostname = (dummyHost ? '' : result.hostname).replace(/^\[(.+)\]$/, '$1')
+  const hostname = (dummyHost || multiHost ? '' : result.hostname).replace(/^\[(.+)\]$/, '$1')
   if (!config.host) {
     // Only set the host if there is no equivalent query param.
-    config.host = decodeURIComponent(hostname)
+    config.host = multiHost ? multiHost.hosts : decodeURIComponent(hostname)
   } else if (hostname && /^%2f/i.test(hostname)) {
     // Only prepend the hostname to the pathname if it is not a URL encoded Unix socket host.
     result.pathname = hostname + result.pathname
   }
+  if (typeof config.host === 'string' && config.host.includes(',')) {
+    config.host = config.host.split(',')
+  }
   if (!config.port) {
     // Only set the port if there is no equivalent query param.
-    config.port = result.port
+    config.port = multiHost ? multiHost.ports : result.port
+  }
+  if (typeof config.port === 'string' && config.port.includes(',')) {
+    config.port = config.port.split(',')
   }
 
   const pathname = result.pathname.slice(1) || null
@@ -175,6 +225,14 @@ function toConnectionOptions(sslConfig) {
   return connectionOptions
 }
 
+function parsePort(value) {
+  const v = parseInt(value, 10)
+  if (isNaN(v)) {
+    throw new Error(`Invalid port: ${value}`)
+  }
+  return v
+}
+
 // convert pg-connection-string config to a ClientConfig
 function toClientConfig(config) {
   const poolConfig = Object.entries(config).reduce((c, [key, value]) => {
@@ -190,15 +248,12 @@ function toClientConfig(config) {
       }
     } else if (value !== undefined && value !== null) {
       if (key === 'port') {
-        // when port is not specified, it is converted into an empty string
-        // we want to avoid NaN or empty string as a values in ClientConfig
-        if (value !== '') {
-          const v = parseInt(value, 10)
-          if (isNaN(v)) {
-            throw new Error(`Invalid ${key}: ${value}`)
-          }
-
-          c[key] = v
+        if (Array.isArray(value)) {
+          c[key] = value.map((p) => (p === '' ? undefined : parsePort(p)))
+        } else if (value !== '') {
+          // when port is not specified, it is converted into an empty string
+          // we want to avoid NaN or empty string as a values in ClientConfig
+          c[key] = parsePort(value)
         }
       } else {
         c[key] = value

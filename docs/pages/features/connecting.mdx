@@ -203,6 +203,19 @@ When all hosts are exhausted without finding a matching server, the client emits
 
 Hosts that fail the session check are skipped. `prefer-standby` first tries every host for a standby, then retries from the beginning accepting any server if none matched.
 
+### Multi-host connection URIs
+
+You can also pass comma-separated hosts (and optional ports) along with `target_session_attrs` in a `connectionString` (or via comma-separated `host` / `port` query parameters):
+
+```js
+const client = new Client({
+  connectionString:
+    'postgresql://dbuser:secretpassword@primary.db.com:5432,replica.db.com:5432/mydb?target_session_attrs=read-write',
+})
+```
+
+Omitted per-host ports default to `PGPORT` or `5432`.
+
 ## Connection URI
 
 You can initialize both a pool and a client with a connection string URI as well. This is common in environments like Heroku where the database connection string is supplied to your application dyno through an environment variable. Connection string parsing brought to you by [pg-connection-string](https://github.com/brianc/node-postgres/tree/master/packages/pg-connection-string).

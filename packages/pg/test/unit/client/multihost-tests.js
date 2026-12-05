@@ -326,3 +326,48 @@ suite.test('normalizes and validates multihost options', () => {
   }
   assert.throws(() => new Client({ targetSessionAttrs: 'read-mostly' }), /invalid targetSessionAttrs value/)
 })
+
+suite.test('parses multi-host connectionString and target_session_attrs', async () => {
+  const { client, calls } = makeClient([ready(standby), ready(primary)], {
+    host: undefined,
+    port: undefined,
+    connectionString: 'postgresql://u:p@h1:5432,h2:5433/db?target_session_attrs=read-write',
+  })
+  assert.deepStrictEqual(client.host, ['h1', 'h2'])
+  assert.deepStrictEqual(client.port, [5432, 5433])
+  assert.strictEqual(client.connectionParameters.targetSessionAttrs, 'read-write')
+  assert.strictEqual(client.connectionParameters.isDomainSocket, false)
+  await client.connect()
+  assert.deepStrictEqual(calls, [
+    { port: 5432, host: 'h1' },
+    { port: 5433, host: 'h2' },
+  ])
+  assert.strictEqual(client.host, 'h2')
+  assert.strictEqual(client.port, 5433)
+  await client.end()
+})
+
+suite.test('resolves omitted and mixed ports in multi-host connectionString', () => {
+  const noPorts = new Client({ connectionString: 'postgresql://u:p@h1,h2/db' })
+  assert.deepStrictEqual(noPorts.host, ['h1', 'h2'])
+  assert.strictEqual(noPorts.port, 5432)
+
+  const mixedPorts = new Client({ connectionString: 'postgresql://u:p@h1:5433,h2/db' })
+  assert.deepStrictEqual(mixedPorts.host, ['h1', 'h2'])
+  assert.deepStrictEqual(mixedPorts.port, [5433, 5432])
+
+  const singleHostAttr = new Client({ connectionString: 'postgresql://u:p@h1:5432/db?target_session_attrs=read-write' })
+  assert.strictEqual(singleHostAttr.connectionParameters.targetSessionAttrs, 'read-write')
+  assert.ok(singleHostAttr._multiHostConfig)
+
+  const overridesConfig = new Client({
+    targetSessionAttrs: 'standby',
+    connectionString: 'postgresql://u:p@h1:5432/db?target_session_attrs=read-write',
+  })
+  assert.strictEqual(overridesConfig.connectionParameters.targetSessionAttrs, 'read-write')
+
+  assert.throws(
+    () => new Client({ connectionString: 'postgresql://u:p@h1:5432/db?target_session_attrs=bogus' }),
+    /invalid targetSessionAttrs value/
+  )
+})
