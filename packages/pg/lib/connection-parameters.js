@@ -68,7 +68,10 @@ class ConnectionParameters {
     }
 
     const rawPort = val('port', config)
-    this.port = Array.isArray(rawPort) ? rawPort.map((p) => parseInt(p, 10)) : parseInt(rawPort, 10)
+    const defaultPort = parseInt(process.env.PGPORT || defaults.port, 10)
+    this.port = Array.isArray(rawPort)
+      ? rawPort.map((p) => (p === '' || p === undefined || p === null ? defaultPort : parseInt(p, 10)))
+      : parseInt(rawPort, 10)
     this.host = val('host', config)
 
     const hosts = Array.isArray(this.host) ? this.host : [this.host]
@@ -124,7 +127,7 @@ class ConnectionParameters {
     this.client_encoding = val('client_encoding', config)
     this.replication = val('replication', config)
     // a domain socket begins with '/'
-    this.isDomainSocket = !(this.host || '').indexOf('/')
+    this.isDomainSocket = typeof this.host === 'string' && !this.host.indexOf('/')
 
     this.application_name = val('application_name', config, 'PGAPPNAME')
     this.fallback_application_name = val('fallback_application_name', config, false)
@@ -133,7 +136,7 @@ class ConnectionParameters {
     this.idle_in_transaction_session_timeout = val('idle_in_transaction_session_timeout', config, false)
     this.query_timeout = val('query_timeout', config, false)
 
-    this.targetSessionAttrs = val('targetSessionAttrs', config)
+    this.targetSessionAttrs = config.target_session_attrs || val('targetSessionAttrs', config)
 
     const validTargetSessionAttrs = ['any', 'read-write', 'read-only', 'primary', 'standby', 'prefer-standby']
     if (this.targetSessionAttrs && !validTargetSessionAttrs.includes(this.targetSessionAttrs)) {

@@ -524,4 +524,82 @@ describe('parse', function () {
       expect(subject['toString']).to.equal('d')
     })
   })
+
+  describe('multi-host', function () {
+    it('parses comma-separated hosts and ports with target_session_attrs', function () {
+      const subject = parse('postgresql://u:p@h1:5432,h2:5432/db?target_session_attrs=read-write')
+      subject.user?.should.equal('u')
+      subject.password?.should.equal('p')
+      expect(subject.host).to.deep.equal(['h1', 'h2'])
+      expect(subject.port).to.deep.equal(['5432', '5432'])
+      subject.database?.should.equal('db')
+      subject.target_session_attrs?.should.equal('read-write')
+    })
+
+    it('parses comma-separated hosts without ports', function () {
+      const subject = parse('postgresql://u:p@h1,h2/db')
+      expect(subject.host).to.deep.equal(['h1', 'h2'])
+      expect(subject.port).to.equal('')
+      subject.database?.should.equal('db')
+    })
+
+    it('parses comma-separated hosts with mixed ports', function () {
+      const subject = parse('postgresql://u:p@h1:5432,h2/db')
+      expect(subject.host).to.deep.equal(['h1', 'h2'])
+      expect(subject.port).to.deep.equal(['5432', ''])
+    })
+
+    it('parses multi-host URI without userinfo or pathname', function () {
+      const subject = parse('postgresql://h1:5432,h2:5433')
+      expect(subject.host).to.deep.equal(['h1', 'h2'])
+      expect(subject.port).to.deep.equal(['5432', '5433'])
+      ;(subject.database === null).should.equal(true)
+    })
+
+    it('parses IPv6 multi-host URIs and strips URI brackets', function () {
+      const subject = parse('postgresql://u:p@[::1]:5432,[2001:db8::1]:5433/db')
+      expect(subject.host).to.deep.equal(['::1', '2001:db8::1'])
+      expect(subject.port).to.deep.equal(['5432', '5433'])
+    })
+
+    it('parses mixed encoded Unix socket and TCP host', function () {
+      const subject = parse('postgresql://u:p@%2Fvar%2Frun%2Fpostgresql,h2:5433/db')
+      expect(subject.host).to.deep.equal(['/var/run/postgresql', 'h2'])
+      expect(subject.port).to.deep.equal(['', '5433'])
+    })
+
+    it('parses comma-separated host and port query parameters', function () {
+      const subject = parse('postgresql:///db?host=h1,h2&port=5432,5433')
+      expect(subject.host).to.deep.equal(['h1', 'h2'])
+      expect(subject.port).to.deep.equal(['5432', '5433'])
+      subject.database?.should.equal('db')
+    })
+
+    it('uses port query parameter to override URI multi-host ports', function () {
+      const subject = parse('postgresql://u:p@h1:5432,h2:5433/db?port=6432')
+      expect(subject.host).to.deep.equal(['h1', 'h2'])
+      expect(subject.port).to.equal('6432')
+    })
+
+    it('keeps comma inside password as a single-host URI', function () {
+      const subject = parse('postgresql://u:p,w@h1:5432/db')
+      subject.password?.should.equal('p,w')
+      subject.host?.should.equal('h1')
+      subject.port?.should.equal('5432')
+    })
+
+    it('redacts password when multi-host port or host entry is invalid', function () {
+      for (const uri of ['postgresql://u:secretpass@h1:bogus,h2:5432/db', 'postgresql://u:secretpass@h1:5432,/db']) {
+        let caught: any
+        try {
+          parse(uri)
+        } catch (err) {
+          caught = err
+        }
+        expect(caught).to.be.an('error')
+        expect(caught.message).to.not.include('secretpass')
+        expect(caught.input || '').to.not.include('secretpass')
+      }
+    })
+  })
 })
