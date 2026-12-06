@@ -15,14 +15,15 @@ interface SSLConfig {
 }
 
 export interface ConnectionOptions {
-  host: string | null
+  host: string | string[] | null
   password?: string
   user?: string
-  port?: string | null
+  port?: string | string[] | null
   database: string | null | undefined
   client_encoding?: string
   ssl?: boolean | string | SSLConfig
   sslnegotiation?: 'postgres' | 'direct'
+  target_session_attrs?: string
 
   application_name?: string
   fallback_application_name?: string
