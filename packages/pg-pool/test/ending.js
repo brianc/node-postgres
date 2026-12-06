@@ -53,6 +53,48 @@ describe('pool ending', () => {
     expect(pool.ended).to.equal(true)
   })
 
+  it('fails a request waiting for a client instead of connecting a new one when the pool ends', async () => {
+    const pool = new Pool({ max: 1 })
+    let connects = 0
+    pool.on('connect', () => connects++)
+    const client = await pool.connect()
+    const waiting = pool.connect()
+    const ended = pool.end()
+    client.release(new Error('broken'))
+
+    let error
+    try {
+      await waiting
+    } catch (err) {
+      error = err
+    }
+    await ended
+
+    expect(error && error.message).to.equal('Cannot use a pool after calling end on the pool')
+    expect(connects).to.equal(1)
+    expect(pool.ended).to.equal(true)
+  })
+
+  it('gives a request waiting for a client one that comes back after another was removed', async () => {
+    const pool = new Pool({ max: 2 })
+    let connects = 0
+    pool.on('connect', () => connects++)
+    const first = await pool.connect()
+    const second = await pool.connect()
+    const waiting = pool.query('SELECT 1 AS n')
+    const ended = pool.end()
+    first.release(new Error('broken'))
+    second.release()
+
+    const result = await waiting
+    await ended
+
+    expect(result.rows[0].n).to.equal(1)
+    expect(connects).to.equal(2)
+    expect(pool.totalCount).to.equal(0)
+    expect(pool.ended).to.equal(true)
+  })
+
   it('pool.end() - finish pending queries', async () => {
     const pool = new Pool({ max: 20 })
     let completed = 0

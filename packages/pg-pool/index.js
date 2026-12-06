@@ -153,6 +153,18 @@ class Pool extends EventEmitter {
     if (!this._idle.length && this._isFull()) {
       return
     }
+    // end() lets the requests queued before it have the clients the pool already has, but doesn't connect new ones:
+    // wait for a checked out client to come back, and fail the queue once none is left
+    if (!this._idle.length && this.ending) {
+      if (!this._clients.length) {
+        const queue = this._pendingQueue.splice(0)
+        for (const item of queue) {
+          item.callback(new Error('Cannot use a pool after calling end on the pool'))
+        }
+        this._pulseQueue()
+      }
+      return
+    }
     const pendingItem = this._pendingQueue.shift()
     if (this._idle.length) {
       const idleItem = this._idle.pop()
