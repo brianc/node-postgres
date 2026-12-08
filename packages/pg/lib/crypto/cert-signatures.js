@@ -34,16 +34,18 @@ function readASN1OID(data, index) {
   if (byte1 === undefined) throw x509Error('end of data reading first OID byte', data)
 
   let oid = ((byte1 / 40) >> 0) + '.' + (byte1 % 40)
+  let subidentifiers = 2
 
-  while (index < lastIndex) {
-    // loop over numbers in OID
+  while (index < lastIndex) { // loop over numbers in OID
+    if (++subidentifiers > 128) throw x509Error('OID of >128 subidentifiers not supported', data)
+    let valueBytes = 0
     let value = 0
-    while (index < lastIndex) {
-      // loop over bytes in number
+    while (index < lastIndex) { // loop over bytes in number
       const nextByte = data[index++]
       if (nextByte === undefined) throw x509Error('end of data reading OID byte', data)
+      if (++valueBytes > 4) throw x509Error('OID subidentifier of >4 bytes not supported', data)
       value = (value << 7) | (nextByte & 0x7f)
-      if (nextByte < 0x80) break
+      if (nextByte < 0x80) break  // bit 7 is 0 on last byte, 1 on all previous
     }
     oid += '.' + value
   }
