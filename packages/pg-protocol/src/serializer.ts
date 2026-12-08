@@ -19,10 +19,24 @@ const enum code {
 const writer = new Writer()
 
 const startup = (opts: Record<string, string>): Buffer => {
+  const entries = Object.entries(opts)
+  for (const [key, value] of entries) {
+    if (key.includes('\0')) {
+      throw new Error('Startup parameter names must not contain null bytes')
+    }
+    if (typeof value !== 'string') {
+      throw new TypeError('Startup parameter values must be strings')
+    }
+    if (value.includes('\0')) {
+      throw new Error('Startup parameter values must not contain null bytes')
+    }
+  }
+
+  const writer = new Writer()
   // protocol version
   writer.addInt16(3).addInt16(0)
-  for (const key of Object.keys(opts)) {
-    writer.addCString(key).addCString(opts[key])
+  for (const [key, value] of entries) {
+    writer.addCString(key).addCString(value)
   }
 
   writer.addCString('client_encoding').addCString('UTF8')
