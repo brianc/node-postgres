@@ -51,6 +51,64 @@ suite.test(
 )
 
 suite.test(
+  'a client with queryMode "extended" sends every query extended',
+  co.wrap(function* () {
+    const client = new helper.Client({ queryMode: 'extended' })
+    yield client.connect()
+
+    try {
+      yield client.query(`SELECT 'foo'::text as name; SELECT 'bar'::text as baz`)
+      assert.fail('Should have thrown')
+    } catch (err) {
+      if (err instanceof assert.AssertionError) throw err
+
+      assert.equal(err.code, '42601')
+      assert.equal(err.message, 'cannot insert multiple commands into a prepared statement')
+    }
+
+    const result = yield client.query(`SELECT 'foo'::text as name`)
+    assert.deepEqual(result.rows, [{ name: 'foo' }])
+
+    return client.end()
+  })
+)
+
+suite.test(
+  'a query with queryMode "simple" overrides the client default',
+  co.wrap(function* () {
+    const client = new helper.Client({ queryMode: 'extended' })
+    yield client.connect()
+
+    const results = yield client.query({
+      text: `SELECT 'foo'::text as name; SELECT 'bar'::text as baz`,
+      queryMode: 'simple',
+    })
+    assert(Array.isArray(results))
+    assert.deepEqual(results[1].rows, [{ baz: 'bar' }])
+
+    return client.end()
+  })
+)
+
+suite.test(
+  'a pool passes queryMode to its clients',
+  co.wrap(function* () {
+    const pool = new helper.pg.Pool({ queryMode: 'extended' })
+
+    try {
+      yield pool.query(`SELECT 1; SELECT 2`)
+      assert.fail('Should have thrown')
+    } catch (err) {
+      if (err instanceof assert.AssertionError) throw err
+
+      assert.equal(err.code, '42601')
+    }
+
+    return pool.end()
+  })
+)
+
+suite.test(
   'multiple selects work',
   co.wrap(function* () {
     const client = new helper.Client()

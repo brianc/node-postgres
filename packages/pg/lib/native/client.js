@@ -38,6 +38,7 @@ const Client = (module.exports = function (config) {
   this._queryable = true
   this.pipeline = Boolean(config.pipeline)
   this._pipelineInFlight = false
+  this.queryMode = config.queryMode
 
   // keep these on the object for legacy reasons
   // for the time being. TODO: deprecate all this jazz
@@ -176,6 +177,9 @@ Client.prototype.query = function (config, values, callback) {
   } else {
     readTimeout = config.query_timeout || this.connectionParameters.query_timeout
     query = new NativeQuery(config, values, callback)
+    if (query.queryMode === undefined) {
+      query.queryMode = this.queryMode
+    }
     if (!query.callback) {
       let resolveOut, rejectOut
       result = new this._Promise((resolve, reject) => {
