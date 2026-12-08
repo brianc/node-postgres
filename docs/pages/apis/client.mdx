@@ -31,6 +31,7 @@ type Config = {
   fallback_application_name?: string, // provide an application name to use if application_name is not set
   options?: string, // command-line options to be sent to the server
   pipeline?: boolean // when true, enables query pipelining. See /features/pipelining for details. Default false.
+  queryMode?: 'extended' // the default queryMode for every query this client runs. See QueryConfig below.
 }
 ```
 
@@ -92,8 +93,12 @@ type QueryConfig {
   // custom type parsers just for this query result
   types?: Types;
 
-  // TODO: document
-  queryMode?: string;
+  // 'extended' sends the query with the extended query protocol (Parse/Bind/Execute) even when
+  // it has no values, as a query with values is always sent. The server then refuses text holding
+  // more than one statement, and a $1 with no value bound. Unset, a query with no values is sent
+  // as a simple query, which runs any number of statements. 'simple' gives one query that
+  // default on a client configured with queryMode 'extended'. Defaults to the client's `queryMode`.
+  queryMode?: 'extended' | 'simple';
 }
 ```
 
