@@ -87,6 +87,12 @@ class Pool extends EventEmitter {
     }
 
     this.options.max = this.options.max || this.options.poolSize || 10
+    if (
+      this.options.maxWaiting !== undefined &&
+      (!Number.isInteger(this.options.maxWaiting) || this.options.maxWaiting < 0)
+    ) {
+      throw new RangeError('maxWaiting must be a non-negative integer')
+    }
     this.options.min = this.options.min || 0
     this.options.maxUses = this.options.maxUses || Infinity
     this.options.allowExitOnIdle = this.options.allowExitOnIdle || false
@@ -195,11 +201,23 @@ class Pool extends EventEmitter {
 
     const response = promisify(this.Promise, cb)
     const result = response.result
+    const maxWaiting = this.options.maxWaiting
 
-    // if we don't have to connect a new client, don't do so
-    if (this._isFull() || this._idle.length) {
-      // if we have idle clients schedule a pulse immediately
-      if (this._idle.length) {
+    // Take idle clients first and preserve FIFO for queued checkouts.
+    if (this._isFull() || this._idle.length || (maxWaiting !== undefined && this._pendingQueue.length)) {
+      if (maxWaiting !== undefined) {
+        // Idle clients and room to open new clients can serve queued checkouts
+        // on the next tick without waiting for a release.
+        const available = this._idle.length + Math.max(0, this.options.max - this._clients.length)
+        if (this._pendingQueue.length >= available + maxWaiting) {
+          const error = new Error('Connection pool waiting queue is full')
+          error.code = 'POOL_QUEUE_FULL'
+          process.nextTick(response.callback, error, undefined, NOOP)
+          return result
+        }
+      }
+
+      if (this._idle.length || !this._isFull()) {
         process.nextTick(() => this._pulseQueue())
       }
 
