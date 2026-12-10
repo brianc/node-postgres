@@ -89,11 +89,20 @@ class Result {
       this._parsers = new Array(fieldDescriptions.length)
     }
 
-    const row = Object.create(null)
+    const row = {}
 
     for (let i = 0; i < fieldDescriptions.length; i++) {
       const desc = fieldDescriptions[i]
-      row[desc.name] = null
+      if (desc.name === '__proto__') {
+        Object.defineProperty(row, '__proto__', {
+          value: null,
+          enumerable: true,
+          writable: true,
+          configurable: true,
+        })
+      } else {
+        row[desc.name] = null
+      }
 
       if (this._types) {
         this._parsers[i] = this._types.getTypeParser(desc.dataTypeID, desc.format || 'text')
