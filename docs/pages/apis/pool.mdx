@@ -33,6 +33,11 @@ type Config = {
   // See https://node-postgres.com/guides/pool-sizing for more information.
   max?: number
 
+  // Maximum number of checkout requests waiting for a client to become available.
+  // Omit for an unlimited queue. Use 0 to reject immediately when all clients are busy.
+  // When the queue is full, connect() and query() fail with code POOL_QUEUE_FULL.
+  maxWaiting?: number
+
   // Minimum number of clients the pool should hold on to and _not_ destroy with the idleTimeoutMillis.
   // This can be useful if you get very bursty traffic and want to keep a few clients around.
   // Note: currently the pool will not automatically create and connect new clients up to the min, it will
