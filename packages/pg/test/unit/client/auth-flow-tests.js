@@ -4,6 +4,13 @@
 // which is where requirements like channel_binding=require and require_auth have to
 // hold: CVE-2025-49146 was a client that enforced channel binding within its SCRAM
 // exchange, but answered a plain password request without a murmur.
+//
+// Most of the tests below probe the client's authentication state machine (_authState,
+// described in the comment in the Client constructor). The server here is adversarial:
+// it sends requests out of turn, repeats them, omits the ones that should follow, or
+// declares the client logged in while an exchange is outstanding. Each of those has to
+// leave the connection aborted: an error reported once through connect() or 'error', no
+// connect event, no message sent after the Terminate, and no query accepted.
 
 const assert = require('assert')
 const fs = require('fs')
@@ -198,7 +205,7 @@ suite.test('a SCRAM exchange is completed by default', async function () {
   send(connecting, 'authenticationOk')
   await connecting.waitForSuccess()
   assert.strictEqual(exchange.mechanism, 'SCRAM-SHA-256')
-  assert.strictEqual(connecting.client._authFinished, true)
+  assert.strictEqual(connecting.client._authState, 'done')
 })
 
 suite.test('channel_binding=require refuses a cleartext password request', async function () {
@@ -378,7 +385,7 @@ suite.test('require_auth=scram-sha-256 completes an unbound exchange without SSL
   await connecting.waitForSuccess()
   assert.strictEqual(exchange.mechanism, 'SCRAM-SHA-256')
   assert.strictEqual(exchange.gs2Header, 'n')
-  assert.strictEqual(connecting.client._authFinished, true)
+  assert.strictEqual(connecting.client._authState, 'done')
 })
 
 suite.test('require_auth=password answers a cleartext request but refuses md5', async function () {
@@ -654,4 +661,199 @@ suite.test('an exchange in progress is not continued after a refusal', async fun
 
   assert.strictEqual(connecting.errors.length, 1, 'the refusal should be reported once')
   assert.deepStrictEqual(sentTypes(connecting), ['p', 'X'], 'no client final message should follow the Terminate')
+})
+
+suite.test('an omitted AuthenticationSASLFinal is rejected even with channel_binding=prefer', async function () {
+  for (const config of [
+    { ssl: true },
+    { ssl: true, channel_binding: 'disable' },
+    { ssl: true, require_auth: 'none,scram-sha-256' },
+  ]) {
+    const connecting = startClient(config, { tls: true })
+
+    send(connecting, 'authenticationSASL', { mechanisms: ['SCRAM-SHA-256', 'SCRAM-SHA-256-PLUS'] })
+    await connecting.stream.awaitPacketCount(1)
+    const { response } = parseSASLInitialResponse(connecting.stream.packets[0])
+    const clientNonce = response
+      .split(',')
+      .find((part) => part.startsWith('r='))
+      .slice(2)
+
+    send(connecting, 'authenticationSASLContinue', { data: scramServer.firstMessage(clientNonce) })
+    await connecting.stream.awaitPacketCount(2)
+
+    // Server skips AuthenticationSASLFinal and declares the client logged in
+    sendSuccessfulLogin(connecting)
+    const error = await connecting.waitForError()
+    await awaitQuiet()
+
+    assert.match(error.message, /did not complete authentication/)
+    assert.strictEqual(connecting.callbacks.length, 1, 'connect() should be answered exactly once')
+    assert.deepStrictEqual(connecting.connects, [], 'no connect event should be emitted')
+    assert.strictEqual(connecting.client._connected, false)
+    assert.strictEqual(connecting.client._connectionError, true)
+    assert.deepStrictEqual(sentTypes(connecting), ['p', 'p', 'X'])
+    await assert.rejects(() => connecting.client.query('SELECT 1'), /not queryable/)
+  }
+})
+
+suite.test(
+  'an AuthenticationOk pipelined behind authenticationSASL with async password is rejected',
+  async function () {
+    let release
+    const connecting = startClient({
+      password: () =>
+        new Promise((resolve) => {
+          release = () => resolve(password)
+        }),
+    })
+
+    send(connecting, 'authenticationSASL', { mechanisms: ['SCRAM-SHA-256'] })
+    sendSuccessfulLogin(connecting)
+    const error = await connecting.waitForError()
+    release()
+    await awaitQuiet()
+
+    assert.match(error.message, /did not complete authentication/)
+    assert.strictEqual(connecting.callbacks.length, 1)
+    assert.deepStrictEqual(connecting.connects, [])
+    assert.strictEqual(connecting.client._connected, false)
+    assert.deepStrictEqual(sentTypes(connecting), ['X'])
+  }
+)
+
+suite.test('SASL data that arrives while the password lookup is pending is refused', async function () {
+  let release
+  const connecting = startClient({
+    password: () =>
+      new Promise((resolve) => {
+        release = () => resolve(password)
+      }),
+  })
+
+  // The exchange has not begun, because the password has not been looked up yet...
+  send(connecting, 'authenticationSASL', { mechanisms: ['SCRAM-SHA-256'] })
+  // ...so there is no exchange for this continuation to belong to
+  send(connecting, 'authenticationSASLContinue', { data: scramServer.firstMessage('x'.repeat(24)) })
+  const error = await connecting.waitForError()
+  release()
+  await awaitQuiet()
+
+  assert.match(error.message, /before the client had begun the exchange/)
+  assert.deepStrictEqual(sentTypes(connecting), ['X'], 'no SCRAM message should be sent')
+  assert.deepStrictEqual(connecting.connects, [])
+})
+
+suite.test('an invalid AuthenticationSASLFinal in prefer mode cannot coexist with _connected=true', async function () {
+  const connecting = startClient({ ssl: true }, { tls: true })
+
+  send(connecting, 'authenticationSASL', { mechanisms: ['SCRAM-SHA-256', 'SCRAM-SHA-256-PLUS'] })
+  await connecting.stream.awaitPacketCount(1)
+  const { response } = parseSASLInitialResponse(connecting.stream.packets[0])
+  const clientNonce = response
+    .split(',')
+    .find((part) => part.startsWith('r='))
+    .slice(2)
+
+  send(connecting, 'authenticationSASLContinue', { data: scramServer.firstMessage(clientNonce) })
+  await connecting.stream.awaitPacketCount(2)
+
+  send(connecting, 'authenticationSASLFinal', { data: 'v=AAAA' })
+  sendSuccessfulLogin(connecting)
+  const error = await connecting.waitForError()
+  await awaitQuiet()
+
+  assert.match(error.message, /server signature does not match/)
+  assert.strictEqual(connecting.callbacks.length, 1)
+  assert.deepStrictEqual(connecting.connects, [])
+  assert.strictEqual(connecting.client._connected, false)
+  assert.strictEqual(connecting.client._connectionError, true)
+  assert.deepStrictEqual(sentTypes(connecting), ['p', 'p', 'X'])
+})
+
+suite.test('a connecting error cannot be followed by a successful ReadyForQuery', async function () {
+  const connecting = startClient({
+    password: async () => {
+      throw new Error('vault unavailable')
+    },
+  })
+
+  send(connecting, 'authenticationCleartextPassword')
+  const error = await connecting.waitForError()
+  sendSuccessfulLogin(connecting)
+  await awaitQuiet()
+
+  assert.strictEqual(error.message, 'vault unavailable')
+  assert.strictEqual(connecting.callbacks.length, 1)
+  assert.deepStrictEqual(connecting.connects, [])
+  assert.strictEqual(connecting.client._connected, false)
+  assert.strictEqual(connecting.client._connectionError, true)
+  assert.deepStrictEqual(sentTypes(connecting), ['X'])
+})
+
+suite.test('duplicate or out-of-order SCRAM messages are rejected', async function () {
+  // Duplicate authenticationSASL mid-exchange
+  {
+    const connecting = startClient()
+    send(connecting, 'authenticationSASL', { mechanisms: ['SCRAM-SHA-256'] })
+    await connecting.stream.awaitPacketCount(1)
+    send(connecting, 'authenticationSASL', { mechanisms: ['SCRAM-SHA-256'] })
+    const error = await connecting.waitForError()
+    await awaitQuiet()
+
+    assert.match(error.message, /Unexpected scram-sha-256 authentication message/)
+    assert.deepStrictEqual(sentTypes(connecting), ['p', 'X'])
+  }
+
+  // Pipelined duplicate authenticationSASLContinue while PBKDF2 is in flight
+  {
+    const connecting = startClient()
+    send(connecting, 'authenticationSASL', { mechanisms: ['SCRAM-SHA-256'] })
+    await connecting.stream.awaitPacketCount(1)
+    const { response } = parseSASLInitialResponse(connecting.stream.packets[0])
+    const clientNonce = response
+      .split(',')
+      .find((part) => part.startsWith('r='))
+      .slice(2)
+
+    const serverFirst = scramServer.firstMessage(clientNonce)
+    send(connecting, 'authenticationSASLContinue', { data: serverFirst })
+    send(connecting, 'authenticationSASLContinue', { data: serverFirst })
+    const error = await connecting.waitForError()
+    await awaitQuiet()
+
+    assert.match(error.message, /Unexpected scram-sha-256 authentication message/)
+    assert.deepStrictEqual(sentTypes(connecting), ['p', 'X'])
+  }
+
+  // authenticationSASLFinal before authenticationSASLContinue
+  {
+    const connecting = startClient()
+    send(connecting, 'authenticationSASL', { mechanisms: ['SCRAM-SHA-256'] })
+    await connecting.stream.awaitPacketCount(1)
+    send(connecting, 'authenticationSASLFinal', { data: 'v=AAAA' })
+    const error = await connecting.waitForError()
+    await awaitQuiet()
+
+    assert.match(error.message, /Unexpected scram-sha-256 authentication message/)
+    assert.deepStrictEqual(sentTypes(connecting), ['p', 'X'])
+  }
+})
+
+suite.test('an authentication request after trust login is refused', async function () {
+  const connecting = startClient()
+  const postConnectErrors = []
+  connecting.client.on('error', (err) => postConnectErrors.push(err))
+
+  sendSuccessfulLogin(connecting)
+  await connecting.waitForSuccess()
+  assert.strictEqual(connecting.client._connected, true)
+
+  // Rogue server asks for a password after the session is already open
+  send(connecting, 'authenticationCleartextPassword')
+  await awaitQuiet()
+
+  assert.strictEqual(postConnectErrors.length, 1)
+  assert.match(postConnectErrors[0].message, /already authenticated/)
+  assert.deepStrictEqual(sentTypes(connecting), ['X'], 'the password must not be sent')
 })

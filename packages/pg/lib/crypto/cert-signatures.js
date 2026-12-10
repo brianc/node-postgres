@@ -11,10 +11,8 @@ function readASN1Length(data, index) {
   if (length < 0x80) return { length, index }
 
   const lengthBytes = length & 0x7f
-  if (lengthBytes < 1 || lengthBytes > 3) throw x509Error(
-    'ASN1 length of 0 (indefinite) or >3 bytes not supported',
-    data,
-  )
+  if (lengthBytes < 1 || lengthBytes > 3)
+    throw x509Error('ASN1 length of 0 (indefinite) or >3 bytes not supported', data)
 
   length = 0
   for (let i = 0; i < lengthBytes; i++) {
@@ -44,18 +42,20 @@ function readASN1OID(data, index) {
   let oid = ((byte1 / 40) >> 0) + '.' + (byte1 % 40)
   let subidentifiers = 2
 
-  while (index < lastIndex) { // loop over subidentifiers in OID
+  while (index < lastIndex) {
+    // loop over subidentifiers in OID
     if (++subidentifiers > 128) throw x509Error('OID of >128 subidentifiers not supported', data)
     let valueBytes = 0
     let value = 0
     let nextByte
-    while (index < lastIndex) { // loop over bytes in subidentifier
+    while (index < lastIndex) {
+      // loop over bytes in subidentifier
       nextByte = data[index++]
       if (nextByte === undefined) throw x509Error('end of data reading OID byte', data)
       if (valueBytes === 0 && nextByte === 0x80) throw x509Error('non-minimal OID encoding', data)
       if (++valueBytes > 4) throw x509Error('OID subidentifier of >4 bytes not supported', data)
       value = (value << 7) | (nextByte & 0x7f)
-      if (nextByte < 0x80) break  // bit 7 is 0 on last byte, 1 on all previous
+      if (nextByte < 0x80) break // bit 7 is 0 on last byte, 1 on all previous
     }
     if (nextByte >= 0x80) throw x509Error('invalid last OID subidentifier byte', data)
     oid += '.' + value
@@ -139,7 +139,12 @@ function signatureAlgorithmHashFromCertificate(data, index) {
     // RSASSA-PSS: hash is indicated separately
     case '1.2.840.113549.1.1.10': {
       index = indexAfterOID
-      index = expectASN1Seq(data, index).index
+      const { length: pssParamsLength, index: pssParamsIndex } = expectASN1Seq(data, index)
+      if (pssParamsLength === 0) {
+        // no hash indicated: SHA-1 is default per RFC 4055
+        return 'SHA-1'
+      }
+      index = pssParamsIndex
       const tag = data[index++]
       if (tag === undefined) throw x509Error('end of data reading RSASSA-PSS parameters', data)
       if (tag !== 0xa0 /* a0 = constructed tag [0] */) {
@@ -187,7 +192,7 @@ function signatureAlgorithmHashFromCertificate(data, index) {
         case '1.2.643.2.2.9':
           throw x509Error(
             'channel binding is not supported for RSASSA-PSS certificates signed with obsolete algorithms MD2, MD4, RIPEMD160 or md_gost94',
-            data,
+            data
           )
       }
       throw x509Error('unknown RSASSA-PSS hash OID ' + hashOID, data)
@@ -205,7 +210,7 @@ function signatureAlgorithmHashFromCertificate(data, index) {
     case '1.2.643.2.9.1.3.4':
       throw x509Error(
         'channel binding is not supported for certificates signed with obsolete algorithms MD2, MD4, MDC2, SHA-0, RIPEMD160 or md_gost94',
-        data,
+        data
       )
 
     // EdDSA and post-quantum crypto: no separate hash function, no Postgres support
@@ -228,7 +233,7 @@ function signatureAlgorithmHashFromCertificate(data, index) {
     case '2.16.840.1.101.3.4.3.31':
       throw x509Error(
         'channel binding is not supported by Postgres for certificates signed with Ed25519, Ed448, ML-DSA or SLH-DSA',
-        data,
+        data
       )
   }
   throw x509Error('unknown certificate signature OID ' + oid, data)

@@ -115,15 +115,16 @@ const resolveAuthRequirement = function (requireAuth, channelBinding, { native =
 
 // Mirrors libpq's check_expected_areq: a single check every authentication request
 // passes through before the client answers it. `method` is the method the server asked
-// for, or 'none' for an AuthenticationOk message, which is require_auth's own name for
-// a connection involving no authentication request. Returns null if the request is
-// permitted, or the reason it is not.
+// for, or 'complete' when the server declares authentication finished (AuthenticationOk
+// or ReadyForQuery). 'complete' is not a require_auth method, and is not to be confused
+// with require_auth's 'none', which permits a connection that is never challenged.
+// Returns null if the request is permitted, or the reason it is not.
 const checkAuthRequest = function ({ requirement, method, authFinished, channelBound }) {
   if (!requirement) {
     return null
   }
 
-  if (method === 'none') {
+  if (method === 'complete') {
     // The server says the client is in, so any requirement has to be satisfied by now.
     // Otherwise a server evades it by never asking at all, as trust authentication
     // does, or by abandoning a SCRAM exchange before it proves who it is.

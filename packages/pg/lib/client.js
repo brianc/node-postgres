@@ -93,16 +93,31 @@ class Client extends EventEmitter {
     // What the server has to do to authenticate itself, from require_auth and
     // channel_binding, or null if any supported method will do.
     this._authRequirement = this.connectionParameters.authRequirement
-    // Whether the client has done all the authenticating it is going to do, and whether
-    // that included binding the exchange to the server's certificate.
-    this._authFinished = false
+    // Where the authentication exchange has got to. It advances synchronously as each
+    // request is accepted, so a message that arrives while an earlier one is still being
+    // answered (a password lookup, a hash, a PBKDF2 run) is judged against the state it
+    // would have to follow on from, not against what has since been sent.
+    //   'idle'          no authentication request has been answered
+    //   'password'      a cleartext password request is being answered
+    //   'md5'           an md5 password request is being answered
+    //   'sasl-initial'  SCRAM has begun, and the SASLInitialResponse is sent (or about to be)
+    //   'sasl-continue' the SCRAM client-final message is being computed
+    //   'done'          authentication has completed, or the server has declared the client in
+    //   'aborted'       a requirement or protocol check has failed; sticky, and nothing that
+    //                   arrives afterwards can put it right
+    //
+    // Transitions:
+    //   idle -> password | md5 | sasl-initial     on the matching authentication request
+    //   password | md5 -> done                    once the answer has been written
+    //   sasl-initial -> sasl-continue -> done     on AuthenticationSASLContinue, then AuthenticationSASLFinal
+    //   idle | done -> done                       on AuthenticationOk or ReadyForQuery (trust, or no request)
+    //   any -> aborted                            on any failure, via _abortAuthentication
+    //
+    // Anything computed asynchronously for a request must consult this again before writing
+    // its answer: Connection#end() sends its Terminate before ending the stream, so a write
+    // that lands in the meantime would still reach the server.
+    this._authState = 'idle'
     this._channelBound = false
-    // Whether a requirement has been broken, which nothing later can put right. Anything
-    // computed for an authentication request has to consult this again before writing its
-    // answer: hashing a password and computing a SCRAM proof each take a turn of the event
-    // loop, and Connection#end() sends its Terminate before ending the stream, so a write
-    // that arrived in the meantime would still reach the server.
-    this._authAborted = false
 
     this.scramMaxIterations = coerceNumberOrDefault(c.scramMaxIterations, sasl.DEFAULT_MAX_SCRAM_ITERATIONS)
     this.connection =
@@ -124,8 +139,7 @@ class Client extends EventEmitter {
     this.ssl = this.connectionParameters.ssl || false
     this.sslNegotiation = this.connectionParameters.sslnegotiation || 'postgres'
     // As with Password, make SSL->Key (the private key) non-enumerable.
-    // It won't show up in stack traces
-    // or if the client is console.logged
+    // It won't show up in stack traces or if the client is console.logged
     if (this.ssl && this.ssl.key) {
       Object.defineProperty(this.ssl, 'key', {
         enumerable: false,
@@ -152,9 +166,13 @@ class Client extends EventEmitter {
 
   // For backward-compatibility (accepts valid string and truthy/falsy values)
   set enableChannelBinding(value) {
-    const channelBinding = channelBindingFromDeprecatedBoolean(value, true)
-    this._channelBinding = validatedChannelBinding(channelBinding)
-    this._authRequirement = resolveAuthRequirement(this.connectionParameters.require_auth, this._channelBinding)
+    const channelBinding = validatedChannelBinding(channelBindingFromDeprecatedBoolean(value, true))
+    if (channelBinding === 'require' && !this.ssl) {
+      throw new Error('channel_binding=require requires SSL to be enabled')
+    }
+    const authRequirement = resolveAuthRequirement(this.connectionParameters.require_auth, channelBinding)
+    this._channelBinding = channelBinding
+    this._authRequirement = authRequirement
   }
 
   get activeQuery() {
@@ -254,11 +272,7 @@ class Client extends EventEmitter {
         // treat this as an error unless we've already emitted an error
         // during connection.
         if (this._connecting && !this._connectionError) {
-          if (this._connectionCallback) {
-            this._connectionCallback(error)
-          } else {
-            this._handleErrorEvent(error)
-          }
+          this._handleErrorWhileConnecting(error)
         } else if (!this._connectionError) {
           this._handleErrorEvent(error)
         }
@@ -314,12 +328,11 @@ class Client extends EventEmitter {
   }
 
   _getPassword(cb) {
-    const con = this.connection
     // Looking a password up can be asynchronous, and a requirement can be broken while it
     // is in flight, so what was permitted when the lookup began is checked again before
     // anything is answered with.
     const answer = () => {
-      if (this._authAborted) {
+      if (this._authState === 'aborted') {
         return
       }
       cb()
@@ -332,7 +345,7 @@ class Client extends EventEmitter {
         .then((pass) => {
           if (pass !== undefined) {
             if (typeof pass !== 'string') {
-              con.emit('error', new TypeError('Password must be a string'))
+              this._abortAuthentication(new TypeError('Password must be a string'))
               return
             }
             this.connectionParameters.password = this.password = pass
@@ -342,7 +355,7 @@ class Client extends EventEmitter {
           answer()
         })
         .catch((err) => {
-          con.emit('error', err)
+          this._abortAuthentication(err)
         })
     } else if (this.password !== null) {
       answer()
@@ -357,7 +370,7 @@ class Client extends EventEmitter {
           answer()
         })
       } catch (e) {
-        this.emit('error', e)
+        this._abortAuthentication(e)
       }
     }
   }
@@ -368,10 +381,14 @@ class Client extends EventEmitter {
   // server can pipeline the whole of a successful login into one packet, so the failure
   // is recorded rather than left to be inferred from the connection being closed.
   _abortAuthentication(err) {
-    this._authAborted = true
+    if (this._authState === 'aborted') {
+      return
+    }
+    this._authState = 'aborted'
     this._queryable = false
     this.connection.emit('error', err)
     this.connection.end()
+    this
   }
 
   // Mirrors libpq's check_expected_areq. Every authentication request is judged here
@@ -379,64 +396,101 @@ class Client extends EventEmitter {
   // escape a requirement by asking for a method whose handler forgot to check. That was
   // CVE-2025-49146: pgjdbc honored channel_binding=require within a SCRAM exchange, but
   // a server could ask for a plain password instead and face no such requirement.
-  _authRequestAllowed(method) {
-    // Nothing is answered once a requirement has been broken, not even a request that
+  //
+  // `method` is the method the server asked for, or 'complete' when the server declares
+  // authentication finished, with AuthenticationOk or ReadyForQuery. This is not one of
+  // require_auth's methods. `expectedState` is the state the request has to arrive in to follow on
+  // from the one before it: 'idle' for the first request of an exchange, and
+  // 'sasl-initial' or 'sasl-continue' for the SCRAM messages that come after it.
+  //
+  // Returns true if the request may be answered; the caller then advances _authState.
+  // Otherwise the connection is aborted and false is returned. The checks, in order:
+  //   1. the connection has not already been aborted;
+  //   2. require_auth and channel_binding permit the method (checkAuthRequest);
+  //   3. for 'complete': the state is 'idle' or 'done' and no SASL exchange is outstanding,
+  //      so that an AuthenticationOk cannot stand in for a request still being answered;
+  //   4. for any other method: authentication has not already finished, and the state
+  //      is `expectedState`.
+  _authRequestAllowed(method, expectedState = 'idle') {
+    // Nothing is answered once authentication has failed, not even a request that
     // would have been permitted on its own: the connection is already on its way out.
-    if (this._authAborted) {
-      return false
-    }
-
-    // Authentication happens once. The server asks for one method and then says whether
-    // it was enough: a further request is suspicious.
-    if (this._authFinished && method !== 'none') {
-      this._abortAuthentication(
-        new Error(`The server requested ${method} authentication after the client had already authenticated`)
-      )
+    if (this._authState === 'aborted') {
       return false
     }
 
     const reason = checkAuthRequest({
       requirement: this._authRequirement,
       method,
-      authFinished: this._authFinished,
+      authFinished: this._authState === 'done',
       channelBound: this._channelBound,
     })
 
-    if (reason === null) {
+    if (reason !== null) {
+      this._abortAuthentication(new Error(reason))
+      return false
+    }
+
+    if (method === 'complete') {
+      if ((this._authState !== 'idle' && this._authState !== 'done') || this.saslSession) {
+        this._abortAuthentication(new Error('The server did not complete authentication'))
+        return false
+      }
       return true
     }
 
-    this._abortAuthentication(new Error(reason))
-    return false
+    // Authentication happens once. The server asks for one method and then says whether
+    // it was enough: a further request is suspicious.
+    if (this._authState === 'done') {
+      this._abortAuthentication(
+        new Error(`The server requested ${method} authentication after the client had already authenticated`)
+      )
+      return false
+    }
+
+    if (this._authState !== expectedState) {
+      this._abortAuthentication(
+        new Error(`Unexpected ${method} authentication message while authentication state was "${this._authState}"`)
+      )
+      return false
+    }
+
+    return true
   }
 
   _handleAuthCleartextPassword(msg) {
     if (!this._authRequestAllowed('password')) return
+    this._authState = 'password'
 
     this._getPassword(() => {
-      this.connection.password(this.password)
-      // as in libpq: having sent a password, we expect no further authentication request
-      this._authFinished = true
+      try {
+        this.connection.password(this.password)
+        // as in libpq: having sent a password, we expect no further authentication request
+        this._authState = 'done'
+      } catch (e) {
+        this._abortAuthentication(e)
+      }
     })
   }
 
   _handleAuthMD5Password(msg) {
     if (!this._authRequestAllowed('md5')) return
+    this._authState = 'md5'
 
     this._getPassword(async () => {
       try {
         const hashedPassword = await crypto.postgresMd5PasswordHash(this.user, this.password, msg.salt)
-        if (this._authAborted) return
+        if (this._authState === 'aborted') return
         this.connection.password(hashedPassword)
-        this._authFinished = true
+        this._authState = 'done'
       } catch (e) {
-        this.emit('error', e)
+        this._abortAuthentication(e)
       }
     })
   }
 
   _handleAuthSASL(msg) {
     if (!this._authRequestAllowed('scram-sha-256')) return
+    this._authState = 'sasl-initial'
 
     this._getPassword(() => {
       try {
@@ -454,11 +508,19 @@ class Client extends EventEmitter {
   }
 
   async _handleAuthSASLContinue(msg) {
-    if (!this._authRequestAllowed('scram-sha-256')) return
+    if (!this._authRequestAllowed('scram-sha-256', 'sasl-initial')) return
+    // The password lookup for AuthenticationSASL may still be in flight, in which case no
+    // exchange has begun for this message to continue. A server that sends one anyway is
+    // answering a question that was never put to it.
+    if (!this.saslSession) {
+      this._abortAuthentication(new Error('The server sent SASL data before the client had begun the exchange'))
+      return
+    }
+    this._authState = 'sasl-continue'
 
     try {
       await sasl.continueSession(this.saslSession, this.password, msg.data, this.connection.stream)
-      if (this._authAborted) return
+      if (this._authState === 'aborted') return
       this.connection.sendSCRAMClientFinalMessage(this.saslSession.response)
     } catch (err) {
       this._abortAuthentication(err)
@@ -466,7 +528,7 @@ class Client extends EventEmitter {
   }
 
   _handleAuthSASLFinal(msg) {
-    if (!this._authRequestAllowed('scram-sha-256')) return
+    if (!this._authRequestAllowed('scram-sha-256', 'sasl-continue')) return
 
     try {
       const { mechanism } = this.saslSession
@@ -474,7 +536,7 @@ class Client extends EventEmitter {
       this.saslSession = null
       // The server has proved that it holds the verifier for our password, and with
       // SCRAM-SHA-256-PLUS that proof is tied to the certificate of this TLS session.
-      this._authFinished = true
+      this._authState = 'done'
       this._channelBound = mechanism === 'SCRAM-SHA-256-PLUS'
     } catch (err) {
       this._abortAuthentication(err)
@@ -482,9 +544,10 @@ class Client extends EventEmitter {
   }
 
   _handleAuthenticationOk() {
-    // 'none' is require_auth's name for a connection involving no authentication
-    // request, which is what this message amounts to if nothing preceded it
-    this._authRequestAllowed('none')
+    // AuthenticationOk declares authentication complete, which must be judged like any
+    // other point at which the server could declare the client in
+    if (!this._authRequestAllowed('complete')) return
+    this._authState = 'done'
   }
 
   _handleBackendKeyData(msg) {
@@ -494,33 +557,27 @@ class Client extends EventEmitter {
 
   _handleReadyForQuery(msg) {
     if (this._connecting) {
-      // A server that declares the client logged in anyway does not get to make it so:
-      // this message may have arrived in the same packet as the request that was refused,
-      // and reporting a successful connection now would undo the refusal.
-      if (this._authAborted) {
-        return
-      }
-
       // The last word on any requirement, since this is where the connection becomes
       // usable. An AuthenticationOk is judged as it arrives, but a server can reach this
       // point without having sent one: unlike libpq, which accepts nothing but an
       // authentication request at this stage of its handshake, this client is listening
-      // for every message from the start. 'none' is require_auth's name for a connection
-      // that involved no authentication request at all.
-      if (!this._authRequestAllowed('none')) {
+      // for every message from the start.
+      if (!this._authRequestAllowed('complete')) {
         return
       }
 
+      this._authState = 'done'
       this._connecting = false
       this._connected = true
       clearTimeout(this.connectionTimeoutHandle)
 
       // process possible callback argument to Client#connect
       if (this._connectionCallback) {
-        this._connectionCallback(null, this)
+        const cb = this._connectionCallback
         // remove callback for proper error handling
         // after the connect event
         this._connectionCallback = null
+        cb(null, this)
       }
       this.emit('connect')
     }
@@ -542,9 +599,13 @@ class Client extends EventEmitter {
       return
     }
     this._connectionError = true
+    this._authState = 'aborted'
+    this._queryable = false
     clearTimeout(this.connectionTimeoutHandle)
     if (this._connectionCallback) {
-      return this._connectionCallback(err)
+      const cb = this._connectionCallback
+      this._connectionCallback = null
+      return cb(err)
     }
     this.emit('error', err)
   }

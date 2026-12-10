@@ -43,9 +43,7 @@ const makePssCertWithHashOIDBytes = (hashOIDBodyBytes) => {
 
 test('parses real test server certificate', function () {
   const cert = Buffer.from(
-    fs
-      .readFileSync(path.join(__dirname, '..', 'tls', 'test-server.crt'), 'utf8')
-      .replace(/-----[^-]+-----|\s/g, ''),
+    fs.readFileSync(path.join(__dirname, '..', 'tls', 'test-server.crt'), 'utf8').replace(/-----[^-]+-----|\s/g, ''),
     'base64'
   )
   assert.strictEqual(signatureAlgorithmHashFromCertificate(cert), 'SHA-256')
@@ -63,6 +61,10 @@ test('parses known signature and RSASSA-PSS hash OIDs', function () {
   // RSASSA-PSS with no [0] hashAlgorithm parameter defaults to SHA-1
   const pssDefault = makeCertWithSigAlg(asn1Seq(rsassaPssOID, asn1Seq(Buffer.from([0x05, 0x00]))))
   assert.strictEqual(signatureAlgorithmHashFromCertificate(pssDefault), 'SHA-1')
+
+  // RSASSA-PSS with empty RSASSA-PSS-params SEQUENCE (30 00) defaults to SHA-1
+  const pssEmpty = makeCertWithSigAlg(asn1Seq(rsassaPssOID, asn1Seq(Buffer.alloc(0))))
+  assert.strictEqual(signatureAlgorithmHashFromCertificate(pssEmpty), 'SHA-1')
 })
 
 test('rejects unsupported and obsolete signature OIDs with x509Error', function () {
@@ -135,7 +137,9 @@ test('enforces 4-byte subidentifier limit and prevents 32-bit aliasing', functio
   assert.throws(() => signatureAlgorithmHashFromCertificate(cert5Bytes), /OID subidentifier of >4 bytes not supported/)
 
   // 5-byte subidentifier in nested RSASSA-PSS hash OID -> rejected
-  const pss5Bytes = makePssCertWithHashOIDBytes([0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x90, 0x80, 0x80, 0x80, 0x03])
+  const pss5Bytes = makePssCertWithHashOIDBytes([
+    0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x90, 0x80, 0x80, 0x80, 0x03,
+  ])
   assert.throws(() => signatureAlgorithmHashFromCertificate(pss5Bytes), /OID subidentifier of >4 bytes not supported/)
 })
 

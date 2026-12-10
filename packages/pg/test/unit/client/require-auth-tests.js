@@ -119,7 +119,7 @@ suite.test('channel_binding=require conflicts with a require_auth that rules out
 })
 
 suite.test('every request is permitted when nothing is required', function () {
-  for (const method of ['password', 'md5', 'scram-sha-256', 'none']) {
+  for (const method of ['password', 'md5', 'scram-sha-256', 'complete']) {
     assert.strictEqual(checkAuthRequest({ requirement: null, method, authFinished: false, channelBound: false }), null)
   }
 })
@@ -142,16 +142,16 @@ suite.test('an AuthenticationOk that completes no exchange is refused', function
   const requirement = resolveAuthRequirement('scram-sha-256', 'prefer')
 
   assert.strictEqual(
-    checkAuthRequest({ requirement, method: 'none', authFinished: false }),
+    checkAuthRequest({ requirement, method: 'complete', authFinished: false }),
     'The server did not complete authentication, but require_auth="scram-sha-256" was set'
   )
-  assert.strictEqual(checkAuthRequest({ requirement, method: 'none', authFinished: true }), null)
+  assert.strictEqual(checkAuthRequest({ requirement, method: 'complete', authFinished: true }), null)
 })
 
 suite.test('an AuthenticationOk needs no exchange when none is permitted', function () {
   const requirement = resolveAuthRequirement('none', 'prefer')
 
-  assert.strictEqual(checkAuthRequest({ requirement, method: 'none', authFinished: false }), null)
+  assert.strictEqual(checkAuthRequest({ requirement, method: 'complete', authFinished: false }), null)
 })
 
 suite.test('an unbound exchange cannot satisfy channel_binding=require', function () {
@@ -160,8 +160,11 @@ suite.test('an unbound exchange cannot satisfy channel_binding=require', functio
   const requirement = resolveAuthRequirement(undefined, 'require')
 
   assert.strictEqual(
-    checkAuthRequest({ requirement, method: 'none', authFinished: true, channelBound: false }),
+    checkAuthRequest({ requirement, method: 'complete', authFinished: true, channelBound: false }),
     'The server authenticated the client without channel binding, but channel_binding=require was set'
   )
-  assert.strictEqual(checkAuthRequest({ requirement, method: 'none', authFinished: true, channelBound: true }), null)
+  assert.strictEqual(
+    checkAuthRequest({ requirement, method: 'complete', authFinished: true, channelBound: true }),
+    null
+  )
 })

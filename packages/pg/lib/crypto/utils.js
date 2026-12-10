@@ -8,6 +8,7 @@ module.exports = {
   hashByName,
   hmacSha256,
   md5,
+  timingSafeEqual,
 }
 
 /**
@@ -100,4 +101,16 @@ async function deriveKey(password, salt, iterations) {
   const key = await subtleCrypto.importKey('raw', textEncoder.encode(password), 'PBKDF2', false, ['deriveBits'])
   const params = { name: 'PBKDF2', hash: 'SHA-256', salt: salt, iterations: iterations }
   return await subtleCrypto.deriveBits(params, key, 32 * 8, ['deriveBits'])
+}
+
+function timingSafeEqual(a, b) {
+  if (a.length !== b.length) return false
+  if (typeof nodeCrypto.timingSafeEqual === 'function') {
+    return nodeCrypto.timingSafeEqual(a, b)
+  }
+  let diff = 0
+  for (let i = 0; i < a.length; i++) {
+    diff |= a[i] ^ b[i]
+  }
+  return diff === 0
 }

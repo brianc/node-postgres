@@ -130,11 +130,11 @@ async function continueSession(session, password, serverData, stream) {
   }
 
   const clientFirstMessageBare = 'n=*,r=' + session.clientNonce
-  const serverFirstMessage = 'r=' + sv.nonce + ',s=' + sv.salt + ',i=' + sv.iteration
 
   let bindingData = Buffer.from(session.gs2Header + ',,')
   if (session.mechanism === 'SCRAM-SHA-256-PLUS') {
-    const peerCert = stream.getPeerCertificate().raw
+    const peerCert = stream.getPeerCertificate()?.raw
+    if (!peerCert) throw new Error('SASL: no peer certificate for channel binding')
     let hashName = signatureAlgorithmHashFromCertificate(peerCert)
     if (hashName === 'MD5' || hashName === 'SHA-1') hashName = 'SHA-256'
     const certHash = await crypto.hashByName(hashName, peerCert)
@@ -143,7 +143,7 @@ async function continueSession(session, password, serverData, stream) {
 
   const channelBinding = bindingData.toString('base64')
   const clientFinalMessageWithoutProof = 'c=' + channelBinding + ',r=' + sv.nonce
-  const authMessage = clientFirstMessageBare + ',' + serverFirstMessage + ',' + clientFinalMessageWithoutProof
+  const authMessage = clientFirstMessageBare + ',' + serverData + ',' + clientFinalMessageWithoutProof
 
   const saltBytes = Buffer.from(sv.salt, 'base64')
   const saltedPassword = await crypto.deriveKey(saslprep(password), saltBytes, sv.iteration)
@@ -169,7 +169,7 @@ function finalizeSession(session, serverData) {
 
   const { serverSignature } = parseServerFinalMessage(serverData)
 
-  if (serverSignature !== session.serverSignature) {
+  if (!crypto.timingSafeEqual(Buffer.from(serverSignature), Buffer.from(session.serverSignature))) {
     throw new Error('SASL: SCRAM-SERVER-FINAL-MESSAGE: server signature does not match')
   }
 }
@@ -207,24 +207,32 @@ function isBase64(text) {
 
 function parseAttributePairs(text) {
   if (typeof text !== 'string') {
-    throw new TypeError('SASL: attribute pairs text must be a string')
+    throw new TypeError('SASL: Attribute pairs text must be a string')
   }
-
-  return new Map(
-    text.split(',').map((attrValue) => {
-      if (!/^.=/.test(attrValue)) {
-        throw new Error('SASL: Invalid attribute pair entry')
-      }
-      const name = attrValue[0]
-      const value = attrValue.substring(2)
-      return [name, value]
-    })
-  )
+  const pairs = text.split(',').map((attrValue) => {
+    if (!/^.=/.test(attrValue)) {
+      throw new Error('SASL: Invalid attribute pair entry')
+    }
+    const name = attrValue[0]
+    const value = attrValue.substring(2)
+    return [name, value]
+  })
+  const map = new Map()
+  for (const [name, value] of pairs) {
+    if (map.has(name)) {
+      throw new Error(`SASL: Invalid repeated attribute name ${name}`)
+    }
+    map.set(name, value)
+  }
+  return map
 }
 
 function parseServerFirstMessage(data) {
   const attrPairs = parseAttributePairs(data)
 
+  if (attrPairs.has('m')) {
+    throw new Error('SASL: SCRAM-SERVER-FIRST-MESSAGE: mandatory extensions are not supported')
+  }
   const nonce = attrPairs.get('r')
   if (!nonce) {
     throw new Error('SASL: SCRAM-SERVER-FIRST-MESSAGE: nonce missing')
