@@ -27,10 +27,19 @@ describe('maxWaiting', () => {
     idle.release()
 
     const clients = Promise.all([pool.connect(), pool.connect()])
+    let callbackCalled = false
     const rejected = new Promise((resolve) => {
-      pool.connect(resolve)
+      pool.connect((error, client, release) => {
+        callbackCalled = true
+        resolve({ error, client, release })
+      })
     })
-    assert.equal((await rejected).code, 'POOL_QUEUE_FULL')
+    assert.equal(callbackCalled, false)
+    const { error, client, release } = await rejected
+    assert.equal(error.code, 'POOL_QUEUE_FULL')
+    assert.equal(client, undefined)
+    assert.equal(typeof release, 'function')
+    release()
     const [first, second] = await clients
     assert.equal(first, idle)
     first.release()

@@ -212,7 +212,7 @@ class Pool extends EventEmitter {
         if (this._pendingQueue.length >= available + maxWaiting) {
           const error = new Error('Connection pool waiting queue is full')
           error.code = 'POOL_QUEUE_FULL'
-          process.nextTick(response.callback, error)
+          process.nextTick(response.callback, error, undefined, NOOP)
           return result
         }
       }
