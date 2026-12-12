@@ -77,6 +77,10 @@ try {
 }
 ```
 
+PostgreSQL server errors are exposed as `DatabaseError` instances, which you can import from `pg`. For these errors, `err.code` is a [PostgreSQL SQLSTATE](https://www.postgresql.org/docs/current/errcodes-appendix.html). Use this code rather than parsing the error message. For example, `23505` indicates a unique constraint violation.
+
+Depending on the error, PostgreSQL may include fields such as `err.severity`, `err.detail`, and `err.constraint`. Network and other client-side errors are not PostgreSQL server errors and their codes need not be SQLSTATEs.
+
 ### Pooling
 
 In most applications you'll want to use a [connection pool](/features/pooling) to manage your connections. This is a more advanced topic, but here's a simple example of how to use it:
