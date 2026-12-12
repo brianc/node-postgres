@@ -13,6 +13,17 @@ If your query has no parameters you do not need to include them to the query met
 await client.query('SELECT NOW() as now')
 ```
 
+### Multiple statements
+
+With the JavaScript client and the simple query protocol, passing multiple SQL statements in one query returns an array of results in statement order. Do not supply query parameters or a prepared statement name when using this form.
+
+```js
+const results = await client.query('SELECT 1 AS n; SELECT 2 AS n')
+console.log(results.map(({ rows }) => rows[0].n)) // [1, 2]
+```
+
+A single statement still returns one result object.
+
 ## Parameterized query
 
 If you are passing parameters to your queries you will want to avoid string concatenating parameters into the query text directly. This can (and often does) lead to sql injection vulnerabilities. node-postgres supports parameterized queries, passing your query text _unaltered_ as well as your parameters to the PostgreSQL server where the parameters are safely substituted into the query with battle-tested parameter substitution code within the server itself.
