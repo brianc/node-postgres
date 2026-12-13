@@ -20,6 +20,7 @@ import { Pool } from 'pg'
 const pool = new Pool()
 
 const client = await pool.connect()
+let releaseErr
 
 try {
   await client.query('BEGIN')
@@ -31,9 +32,15 @@ try {
   await client.query(insertPhotoText, insertPhotoValues)
   await client.query('COMMIT')
 } catch (e) {
-  await client.query('ROLLBACK')
+  await client.query('ROLLBACK').catch((rollbackErr) => {
+    releaseErr = rollbackErr
+  })
   throw e
 } finally {
-  client.release()
+  client.release(releaseErr)
 }
 ```
+
+If the `ROLLBACK` itself fails, the client may still be inside the transaction. Passing
+that error to `client.release()` removes the client from the pool instead of returning
+it in an unknown state.
