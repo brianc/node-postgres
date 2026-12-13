@@ -265,6 +265,8 @@ client.on('error', (err) => {
 // process output: 'something bad has happened!' followed by stacktrace :P
 ```
 
+If the server closes the connection without the client calling `client.end()`, the error has the message `Connection terminated unexpectedly` and `err.code` set to `'CONNECTION_TERMINATED_UNEXPECTEDLY'`. Queries that were still pending fail with the same error.
+
 ### end
 
 ```ts

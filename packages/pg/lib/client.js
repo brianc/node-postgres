@@ -202,6 +202,10 @@ class Client extends EventEmitter {
 
     con.once('end', () => {
       const error = this._ending ? new Error('Connection terminated') : new Error('Connection terminated unexpectedly')
+      if (!this._ending) {
+        // give callers something stable to check instead of the message text
+        error.code = 'CONNECTION_TERMINATED_UNEXPECTEDLY'
+      }
 
       clearTimeout(this.connectionTimeoutHandle)
       this._errorAllQueries(error)
