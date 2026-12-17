@@ -6,20 +6,17 @@ const defaults = require('./defaults')
 
 const parse = require('pg-connection-string').parse // parses a connection string
 
-const val = function (key, config, envVar) {
+// `envValue` is the value of the matching environment variable, read by the
+// caller with a literal name (e.g. `process.env.PGUSER`). Reading environment
+// variables only by literal name lets bundlers and build tools statically see
+// which variables pg depends on; a computed `process.env[name]` lookup makes
+// them assume any variable may be read.
+const val = function (key, config, envValue) {
   if (config[key]) {
     return config[key]
   }
 
-  if (envVar === undefined) {
-    envVar = process.env['PG' + key.toUpperCase()]
-  } else if (envVar === false) {
-    // do nothing ... use false
-  } else {
-    envVar = process.env[envVar]
-  }
-
-  return envVar || defaults[key]
+  return envValue || defaults[key]
 }
 
 const readSSLConfigFromEnvironment = function () {
@@ -60,15 +57,15 @@ class ConnectionParameters {
       config = Object.assign({}, config, parse(config.connectionString))
     }
 
-    this.user = val('user', config)
-    this.database = val('database', config)
+    this.user = val('user', config, process.env.PGUSER)
+    this.database = val('database', config, process.env.PGDATABASE)
 
     if (this.database === undefined) {
       this.database = this.user
     }
 
-    this.port = parseInt(val('port', config), 10)
-    this.host = val('host', config)
+    this.port = parseInt(val('port', config, process.env.PGPORT), 10)
+    this.host = val('host', config, process.env.PGHOST)
 
     // "hiding" the password so it doesn't show up in stack traces
     // or if the client is console.logged
@@ -76,11 +73,11 @@ class ConnectionParameters {
       configurable: true,
       enumerable: false,
       writable: true,
-      value: val('password', config),
+      value: val('password', config, process.env.PGPASSWORD),
     })
 
-    this.binary = val('binary', config)
-    this.options = val('options', config)
+    this.binary = val('binary', config, process.env.PGBINARY)
+    this.options = val('options', config, process.env.PGOPTIONS)
 
     this.ssl = typeof config.ssl === 'undefined' ? readSSLConfigFromEnvironment() : config.ssl
 
@@ -101,7 +98,7 @@ class ConnectionParameters {
 
     // How to negotiate SSL: 'postgres' (default, the traditional SSLRequest
     // handshake) or 'direct' (start the TLS handshake immediately on connect).
-    this.sslnegotiation = val('sslnegotiation', config, 'PGSSLNEGOTIATION')
+    this.sslnegotiation = val('sslnegotiation', config, process.env.PGSSLNEGOTIATION)
     if (this.sslnegotiation !== undefined && this.sslnegotiation !== 'postgres' && this.sslnegotiation !== 'direct') {
       throw new Error(
         `Invalid sslnegotiation value: "${this.sslnegotiation}". Valid values are "postgres" and "direct".`
@@ -111,17 +108,17 @@ class ConnectionParameters {
       throw new Error('sslnegotiation=direct requires SSL to be enabled')
     }
 
-    this.client_encoding = val('client_encoding', config)
-    this.replication = val('replication', config)
+    this.client_encoding = val('client_encoding', config, process.env.PGCLIENT_ENCODING)
+    this.replication = val('replication', config, process.env.PGREPLICATION)
     // a domain socket begins with '/'
     this.isDomainSocket = !(this.host || '').indexOf('/')
 
-    this.application_name = val('application_name', config, 'PGAPPNAME')
-    this.fallback_application_name = val('fallback_application_name', config, false)
-    this.statement_timeout = val('statement_timeout', config, false)
-    this.lock_timeout = val('lock_timeout', config, false)
-    this.idle_in_transaction_session_timeout = val('idle_in_transaction_session_timeout', config, false)
-    this.query_timeout = val('query_timeout', config, false)
+    this.application_name = val('application_name', config, process.env.PGAPPNAME)
+    this.fallback_application_name = val('fallback_application_name', config)
+    this.statement_timeout = val('statement_timeout', config)
+    this.lock_timeout = val('lock_timeout', config)
+    this.idle_in_transaction_session_timeout = val('idle_in_transaction_session_timeout', config)
+    this.query_timeout = val('query_timeout', config)
 
     if (config.connectionTimeoutMillis === undefined) {
       this.connect_timeout = process.env.PGCONNECT_TIMEOUT || 0
