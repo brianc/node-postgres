@@ -63,6 +63,12 @@ type Config = {
   // middleware so that you can rotate the underlying servers. The default is disabled (value of zero).
   maxLifetimeSeconds?: number
 
+  // Check a client that has been idle for at least this many milliseconds with `SELECT 1` before handing it out.
+  // Load balancers, NAT gateways and frozen processes (e.g. AWS Lambda) can drop idle connections without the
+  // client noticing; a client that fails the check is removed and the caller gets another one.
+  // The default is disabled (value of zero).
+  validateIdleAfterMillis?: number
+
   // Called once when a new client is created, before it is made available to the pool.
   // The client is fully connected and queryable at this point.
   // Can be a regular function or an async function.

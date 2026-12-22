@@ -14,6 +14,7 @@ class IdleItem {
     this.client = client
     this.idleListener = idleListener
     this.timeoutId = timeoutId
+    this.idleSince = Date.now()
   }
 }
 
@@ -91,6 +92,7 @@ class Pool extends EventEmitter {
     this.options.maxUses = this.options.maxUses || Infinity
     this.options.allowExitOnIdle = this.options.allowExitOnIdle || false
     this.options.maxLifetimeSeconds = this.options.maxLifetimeSeconds || 0
+    this.options.validateIdleAfterMillis = this.options.validateIdleAfterMillis || 0
     this.log = this.options.log || function () {}
     this.Client = this.options.Client || Client || require('pg').Client
     this.Promise = this.options.Promise || global.Promise
@@ -161,6 +163,10 @@ class Pool extends EventEmitter {
       client.ref && client.ref()
       const idleListener = idleItem.idleListener
 
+      const idleFor = Date.now() - idleItem.idleSince
+      if (this.options.validateIdleAfterMillis && idleFor >= this.options.validateIdleAfterMillis) {
+        return this._validateIdleClient(client, pendingItem, idleListener)
+      }
       return this._acquireClient(client, pendingItem, idleListener, false)
     }
     if (!this._isFull()) {
@@ -329,6 +335,42 @@ class Pool extends EventEmitter {
     }
 
     return this._acquireClient(client, pendingItem, idleListener, true)
+  }
+
+  // A client that sat idle can be dead without knowing it: load balancers, NAT gateways and frozen processes drop idle
+  // TCP connections silently, and the first query on one fails. Check such a client with a cheap query first; if the
+  // check fails, discard it and serve the waiting caller from the next idle client or a new one.
+  _validateIdleClient(client, pendingItem, idleListener) {
+    let finished = false
+    const timeoutMillis = this.options.connectionTimeoutMillis || 5000
+    const onError = (err) => finish(err)
+    const finish = (err) => {
+      if (finished) {
+        return
+      }
+      finished = true
+      clearTimeout(timer)
+      client.removeListener('error', onError)
+      if (!err) {
+        return this._acquireClient(client, pendingItem, idleListener, false)
+      }
+      this.log('idle client failed validation, removing it', err)
+      client.on('error', () => {})
+      this._remove(client)
+      if (!pendingItem.timedOut) {
+        this._pendingQueue.unshift(pendingItem)
+      }
+      this._pulseQueue()
+    }
+    const timer = setTimeout(() => {
+      if (client.connection && client.connection.stream) {
+        client.connection.stream.destroy()
+      }
+      finish(new Error('idle client did not answer its validation query'))
+    }, timeoutMillis)
+    client.on('error', onError)
+    client.removeListener('error', idleListener)
+    client.query('SELECT 1', (err) => finish(err))
   }
 
   // acquire a client for a pending work item
