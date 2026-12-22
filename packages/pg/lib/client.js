@@ -114,6 +114,9 @@ class Client extends EventEmitter {
     }
 
     this._connectionTimeoutMillis = c.connectionTimeoutMillis || 0
+    // Opt-in: when query_timeout fires on a query that has already been sent to the server, cancel it on the
+    // server and close this connection instead of leaving the query running on a connection that looks reusable.
+    this._destroyOnQueryTimeout = Boolean(c.destroyOnQueryTimeout)
   }
 
   get activeQuery() {
@@ -594,6 +597,36 @@ class Client extends EventEmitter {
     }
   }
 
+  // Used by destroyOnQueryTimeout: make this client unusable right away (pg-pool discards a client that is not
+  // queryable when it is released), ask the server to cancel the running statement so it stops holding locks,
+  // and close the socket. Closing the socket ends the session, so the server rolls back any open transaction:
+  // no COMMIT can be sent on this connection any more.
+  _abortOnQueryTimeout() {
+    this._queryable = false
+    // This is a deliberate close, not a connection failure: don't emit 'error' (a checked-out pool client has
+    // no error listener), queued queries fail with 'Connection terminated' when the socket closes.
+    this._ending = true
+    this._sendCancelRequest()
+    this.connection.stream.destroy()
+  }
+
+  _sendCancelRequest() {
+    if (!this.processID) return // no backend key data received: nothing to cancel
+    // best effort, like Client#cancel: a separate connection carrying a CancelRequest
+    const con = new Connection({ encoding: this.connectionParameters.client_encoding || 'utf8' })
+    const processID = this.processID
+    const secretKey = this.secretKey
+    con.on('error', () => {}) // best effort: the socket is being closed anyway
+    con.on('connect', () => {
+      con.cancel(processID, secretKey)
+    })
+    if (this.host && this.host.indexOf('/') === 0) {
+      con.connect(this.host + '/.s.PGSQL.' + this.port)
+    } else {
+      con.connect(this.port, this.host)
+    }
+  }
+
   setTypeParser(oid, format, parseFn) {
     return this._types.setTypeParser(oid, format, parseFn)
   }
@@ -724,6 +757,13 @@ class Client extends EventEmitter {
           // Query already sent — the pipeline is blocked until it completes.
           // Destroy the connection to unblock all remaining pipelined queries.
           this.connection.stream.destroy()
+          return
+        } else if (this._destroyOnQueryTimeout && this._activeQuery === query) {
+          // The query is still running on the server. Without this, the session stays busy (and inside any
+          // open transaction) after the caller has been told the query failed: queries queued behind it, such
+          // as a ROLLBACK, can time out too, and a pool can hand the connection to the next caller, whose
+          // COMMIT would then commit this caller's "failed" work.
+          this._abortOnQueryTimeout()
           return
         }
 
