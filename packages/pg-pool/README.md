@@ -225,6 +225,8 @@ Every instance of a `Pool` is an event emitter. These instances emit the followi
 
 Emitted whenever an idle client in the pool encounters an error. This is common when your PostgreSQL server shuts down, reboots, or a network partition otherwise causes it to become unavailable while your pool has connected clients.
 
+The pool removes the client and starts closing its connection before emitting this event. The client is supplied for inspection only and cannot be acquired by subsequent calls to the pool.
+
 Example:
 
 ```js

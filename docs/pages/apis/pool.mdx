@@ -257,7 +257,7 @@ When a client is sitting idly in the pool it can still emit errors because it is
 
 If the backend goes down or a network partition is encountered all the idle, connected clients in your application will emit an error _through_ the pool's error event emitter.
 
-The error listener is passed the error as the first argument and the client upon which the error occurred as the 2nd argument. The client will be automatically terminated and removed from the pool, it is only passed to the error handler in case you want to inspect it.
+The error listener is passed the error as the first argument and the client upon which the error occurred as the 2nd argument. The pool removes the client and starts closing its connection before calling the error handler, so subsequent `pool.connect()` or `pool.query()` calls cannot acquire that client. The client is passed to the handler for inspection only.
 
 <Alert>
   <div>You probably want to add an event listener to the pool to catch background errors!</div>

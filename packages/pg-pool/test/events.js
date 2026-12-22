@@ -98,6 +98,40 @@ describe('events', function () {
     })
   })
 
+  it('removes an errored idle client before emitting the pool error', async function () {
+    const pool = new Pool({
+      max: 1,
+      Client: mockClient({
+        _queryable: true,
+        connect: (cb) => setImmediate(cb),
+        end: (cb) => setImmediate(cb),
+      }),
+    })
+    const failedClient = await pool.connect()
+    failedClient.release()
+    expect(pool.idleCount).to.equal(1)
+
+    let replacement
+    let removed = false
+    pool.once('remove', () => {
+      removed = true
+    })
+    pool.once('error', (err, client) => {
+      expect(client).to.be(failedClient)
+      expect(pool.idleCount).to.equal(0)
+      expect(pool.totalCount).to.equal(0)
+      expect(removed).to.be(false)
+      replacement = pool.connect()
+    })
+    failedClient.emit('error', new Error('connection lost'))
+
+    const client = await replacement
+    expect(client).not.to.be(failedClient)
+    expect(removed).to.be(true)
+    client.release()
+    await pool.end()
+  })
+
   it('emits error and client if an idle client in the pool hits an error', function (done) {
     const pool = new Pool()
     pool.connect(function (err, client) {
