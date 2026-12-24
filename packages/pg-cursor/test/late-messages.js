@@ -109,3 +109,56 @@ describe('messages received after error', function () {
     })
   }
 })
+
+describe('closing before submit', function () {
+  it('skips the query on submit and settles queued reads', async function () {
+    const cursor = new Cursor('select 1')
+    const connection = new TestConnection()
+    let sent = 0
+    for (const method of ['parse', 'bind', 'describe', 'flush']) {
+      connection[method] = () => sent++
+    }
+
+    // Queued behind another query on the client, so not submitted yet.
+    const read = cursor.read(10)
+    await cursor.close()
+    assert.deepStrictEqual(await read, [])
+    assert.strictEqual(cursor.state, 'done')
+
+    // The client still submits it when its turn comes. Nothing may be
+    // sent for the query itself, but the sync produces the
+    // ReadyForQuery the client needs to move on to the next query.
+    cursor.submit(connection)
+    assert.strictEqual(sent, 0)
+    assert.deepStrictEqual(connection.calls, { close: 0, execute: 0, sync: 1 })
+    assert.strictEqual(cursor.state, 'done')
+
+    let ended = false
+    cursor.on('end', () => {
+      ended = true
+    })
+    cursor.handleReadyForQuery()
+    assert.strictEqual(ended, true)
+  })
+})
+
+describe('error received after close', function () {
+  it('rejects a read that was waiting when close ran', async function () {
+    const cursor = new Cursor('select * from missing_table')
+    const connection = new TestConnection()
+    cursor.submit(connection)
+
+    const read = cursor.read(10)
+    const closed = cursor.close()
+    connection.emit('readyForQuery')
+    await closed
+
+    const error = new Error('relation "missing_table" does not exist')
+    cursor.handleError(error)
+
+    await assert.rejects(read, (err) => err === error)
+    assert.strictEqual(cursor.state, 'done')
+    // close() already sent the only sync; the late error sends no more.
+    assert.deepStrictEqual(connection.calls, { close: 1, execute: 1, sync: 1 })
+  })
+})
