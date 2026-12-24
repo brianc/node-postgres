@@ -43,8 +43,18 @@ class Cursor extends EventEmitter {
   }
 
   submit(connection) {
-    this.state = 'submitted'
     this.connection = connection
+
+    // Closed while still queued behind another query: never send the
+    // query to the server. A bare sync still produces a ReadyForQuery,
+    // which is what lets the client move on to its next queued query
+    // instead of waiting on this cursor forever.
+    if (this.state === 'done') {
+      connection.sync()
+      return
+    }
+
+    this.state = 'submitted'
     this._portal = 'C_' + nextUniqueID++
 
     const con = connection
@@ -158,8 +168,24 @@ class Cursor extends EventEmitter {
   }
 
   handleError(msg) {
-    // If this cursor has already closed, don't try to handle the error.
-    if (this.state === 'done') return
+    if (this.state === 'done') {
+      // Already closed (which already sent a sync), so there is nothing
+      // to send or unsubscribe. But a read that was still waiting when
+      // close() ran must settle with this error instead of hanging:
+      // the client has let go of this cursor, so no readyForQuery will
+      // be dispatched to it either.
+      const cb = this._cb
+      this._cb = null
+      if (cb) {
+        cb(msg)
+      }
+      for (let i = 0; i < this._queue.length; i++) {
+        const queuedCallback = this._queue[i][1]
+        queuedCallback.call(this, msg)
+      }
+      this._queue.length = 0
+      return
+    }
 
     // If we're in an initialized state we've never been submitted
     // and don't have a connection instance reference yet.
@@ -223,7 +249,28 @@ class Cursor extends EventEmitter {
       })
     }
 
-    if (!this.connection || this.state === 'done') {
+    if (!this.connection) {
+      // Not submitted yet (still queued on the client, or never queued).
+      // Record the close so submit() skips the query instead of sending
+      // it with nobody left to read from it, and settle any reads that
+      // were queued before the close the same way read() after done does.
+      if (this.state === 'initialized') {
+        this.state = 'done'
+        const queue = this._queue
+        this._queue = []
+        if (queue.length) {
+          setImmediate(() => {
+            for (let i = 0; i < queue.length; i++) {
+              queue[i][1].call(this, null, [], this._result)
+            }
+          })
+        }
+      }
+      setImmediate(cb)
+      return promise
+    }
+
+    if (this.state === 'done') {
       setImmediate(cb)
       return promise
     }
