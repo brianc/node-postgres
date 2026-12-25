@@ -17,6 +17,12 @@ export class BufferReader {
     return result
   }
 
+  public uint16(): number {
+    const result = this.buffer.readUInt16BE(this.offset)
+    this.offset += 2
+    return result
+  }
+
   public byte(): number {
     const result = this.buffer[this.offset]
     this.offset++
