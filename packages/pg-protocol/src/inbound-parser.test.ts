@@ -298,6 +298,26 @@ describe('PgPacketStream', function () {
     testForMessage(oneParameterDescBuf, expectedOneParameterMessage)
     testForMessage(twoParameterDescBuf, expectedTwoParameterMessage)
     testForMessage(bigOidParameterDescBuf, expectedBigOidParameterMessage)
+
+    // Encode the count directly so the fixture can cross the signed int16 boundary.
+    for (const count of [32767, 32768, 65535]) {
+      const buffer = Buffer.alloc(7 + count * 4)
+      buffer.write('t')
+      buffer.writeUInt32BE(buffer.length - 1, 1)
+      buffer.writeUInt16BE(count, 5)
+      const dataTypeIDs = new Array(count).fill(23)
+      dataTypeIDs[count - 1] = 3000000003
+      for (let i = 0; i < count; i++) {
+        buffer.writeUInt32BE(dataTypeIDs[i], 7 + i * 4)
+      }
+
+      testForMessage(buffer, {
+        name: 'parameterDescription',
+        length: buffer.length - 1,
+        parameterCount: count,
+        dataTypeIDs,
+      })
+    }
   })
 
   describe('parsing rows', function () {
