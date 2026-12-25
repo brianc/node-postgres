@@ -68,6 +68,20 @@ test('normalizeQueryConfig preserves inherited config properties', function () {
   assert.equal(normalized.callback, callback)
 })
 
+test('normalizeQueryConfig preserves null-prototype config objects without mutating them', function () {
+  const original = Object.assign(Object.create(null), { text: 'TEXT' })
+  const callback = function () {}
+
+  const normalized = utils.normalizeQueryConfig(original, [10], callback)
+
+  assert.equal(Object.getPrototypeOf(normalized), null)
+  assert.equal(original.values, undefined)
+  assert.equal(original.callback, undefined)
+  assert.equal(normalized.text, 'TEXT')
+  assert.deepEqual(normalized.values, [10])
+  assert.equal(normalized.callback, callback)
+})
+
 test('prepareValues: buffer prepared properly', function () {
   const buf = Buffer.from('quack')
   const out = utils.prepareValue(buf)

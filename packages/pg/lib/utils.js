@@ -11,7 +11,27 @@ const invalidDateDeprecationNotice = nodeUtils.deprecate(
   'PG_INVALID_DATE'
 )
 
+const PAD2 = Array.from({ length: 100 }, (_, i) => (i < 10 ? '0' + i : '' + i))
+
+function pad2(n) {
+  return n >= 0 && n < 100 ? PAD2[n] : String(n).padStart(2, '0')
+}
+
+function pad3(n) {
+  if (n >= 100 && n < 1000) return '' + n
+  if (n >= 10 && n < 100) return '0' + n
+  if (n >= 0 && n < 10) return '00' + n
+  return String(n).padStart(3, '0')
+}
+
+function pad4(n) {
+  return n >= 1000 && n < 10000 ? '' + n : String(n).padStart(4, '0')
+}
+
 function escapeElement(elementRepresentation) {
+  if (elementRepresentation.indexOf('\\') === -1 && elementRepresentation.indexOf('"') === -1) {
+    return '"' + elementRepresentation + '"'
+  }
   const escaped = elementRepresentation.replace(/\\/g, '\\\\').replace(/"/g, '\\"')
 
   return '"' + escaped + '"'
@@ -100,19 +120,19 @@ function dateToString(date) {
   if (isBCYear) year = Math.abs(year) + 1 // negative years are 1 off their BC representation
 
   let ret =
-    String(year).padStart(4, '0') +
+    pad4(year) +
     '-' +
-    String(date.getMonth() + 1).padStart(2, '0') +
+    pad2(date.getMonth() + 1) +
     '-' +
-    String(date.getDate()).padStart(2, '0') +
+    pad2(date.getDate()) +
     'T' +
-    String(date.getHours()).padStart(2, '0') +
+    pad2(date.getHours()) +
     ':' +
-    String(date.getMinutes()).padStart(2, '0') +
+    pad2(date.getMinutes()) +
     ':' +
-    String(date.getSeconds()).padStart(2, '0') +
+    pad2(date.getSeconds()) +
     '.' +
-    String(date.getMilliseconds()).padStart(3, '0')
+    pad3(date.getMilliseconds())
 
   if (offset < 0) {
     ret += '-'
@@ -121,7 +141,7 @@ function dateToString(date) {
     ret += '+'
   }
 
-  ret += String(Math.floor(offset / 60)).padStart(2, '0') + ':' + String(offset % 60).padStart(2, '0')
+  ret += pad2(Math.floor(offset / 60)) + ':' + pad2(offset % 60)
   if (isBCYear) ret += ' BC'
   return ret
 }
@@ -132,19 +152,19 @@ function dateToStringUTC(date) {
   if (isBCYear) year = Math.abs(year) + 1 // negative years are 1 off their BC representation
 
   let ret =
-    String(year).padStart(4, '0') +
+    pad4(year) +
     '-' +
-    String(date.getUTCMonth() + 1).padStart(2, '0') +
+    pad2(date.getUTCMonth() + 1) +
     '-' +
-    String(date.getUTCDate()).padStart(2, '0') +
+    pad2(date.getUTCDate()) +
     'T' +
-    String(date.getUTCHours()).padStart(2, '0') +
+    pad2(date.getUTCHours()) +
     ':' +
-    String(date.getUTCMinutes()).padStart(2, '0') +
+    pad2(date.getUTCMinutes()) +
     ':' +
-    String(date.getUTCSeconds()).padStart(2, '0') +
+    pad2(date.getUTCSeconds()) +
     '.' +
-    String(date.getUTCMilliseconds()).padStart(3, '0')
+    pad3(date.getUTCMilliseconds())
 
   ret += '+00:00'
   if (isBCYear) ret += ' BC'
@@ -172,45 +192,41 @@ function cloneQueryConfig(config) {
   if (config == null) {
     return config
   }
-  return Object.defineProperties(Object.create(Object.getPrototypeOf(config)), Object.getOwnPropertyDescriptors(config))
+  const proto = Object.getPrototypeOf(config)
+  if (proto === Object.prototype) {
+    return { ...config }
+  }
+  return Object.defineProperties(Object.create(proto), Object.getOwnPropertyDescriptors(config))
 }
 
 // Ported from PostgreSQL 9.2.4 source code in src/interfaces/libpq/fe-exec.c
 const escapeIdentifier = function (str) {
+  if (str.indexOf('"') === -1) {
+    return '"' + str + '"'
+  }
   return '"' + str.replace(/"/g, '""') + '"'
 }
 
 const escapeLiteral = function (str) {
-  let hasBackslash = false
-  let escaped = "'"
-
-  if (str == null) {
+  if (str == null || typeof str !== 'string') {
     return "''"
   }
 
-  if (typeof str !== 'string') {
-    return "''"
+  const hasQuote = str.indexOf("'") !== -1
+  const hasBackslash = str.indexOf('\\') !== -1
+  if (!hasQuote && !hasBackslash) {
+    return "'" + str + "'"
   }
 
-  for (let i = 0; i < str.length; i++) {
-    const c = str[i]
-    if (c === "'") {
-      escaped += c + c
-    } else if (c === '\\') {
-      escaped += c + c
-      hasBackslash = true
-    } else {
-      escaped += c
-    }
+  let escaped = str
+  if (hasQuote) {
+    escaped = escaped.replace(/'/g, "''")
   }
-
-  escaped += "'"
-
-  if (hasBackslash === true) {
-    escaped = ' E' + escaped
+  if (hasBackslash) {
+    escaped = escaped.replace(/\\/g, '\\\\')
+    return " E'" + escaped + "'"
   }
-
-  return escaped
+  return "'" + escaped + "'"
 }
 
 module.exports = {

@@ -99,7 +99,12 @@ export class Parser {
       // code is 1 byte long - it identifies the message type
       const code = this.buffer[offset]
       // length is 1 Uint32BE - it is the length of the message EXCLUDING the code
-      const length = this.buffer.readUInt32BE(offset + CODE_LENGTH)
+      const length =
+        ((this.buffer[offset + 1] << 24) |
+          (this.buffer[offset + 2] << 16) |
+          (this.buffer[offset + 3] << 8) |
+          this.buffer[offset + 4]) >>>
+        0
       const fullMessageLength = CODE_LENGTH + length
       if (fullMessageLength + offset <= bufferFullLength) {
         const message = this.handlePacket(offset + HEADER_LENGTH, code, length, this.buffer)

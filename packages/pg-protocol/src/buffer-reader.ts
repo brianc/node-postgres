@@ -12,9 +12,10 @@ export class BufferReader {
   }
 
   public int16(): number {
-    const result = this.buffer.readInt16BE(this.offset)
-    this.offset += 2
-    return result
+    const o = this.offset
+    const b = this.buffer
+    this.offset = o + 2
+    return (((b[o] << 8) | b[o + 1]) << 16) >> 16
   }
 
   public byte(): number {
@@ -24,18 +25,23 @@ export class BufferReader {
   }
 
   public int32(): number {
-    const result = this.buffer.readInt32BE(this.offset)
-    this.offset += 4
-    return result
+    const o = this.offset
+    const b = this.buffer
+    this.offset = o + 4
+    return (b[o] << 24) | (b[o + 1] << 16) | (b[o + 2] << 8) | b[o + 3]
   }
 
   public uint32(): number {
-    const result = this.buffer.readUInt32BE(this.offset)
-    this.offset += 4
-    return result
+    const o = this.offset
+    const b = this.buffer
+    this.offset = o + 4
+    return ((b[o] << 24) | (b[o + 1] << 16) | (b[o + 2] << 8) | b[o + 3]) >>> 0
   }
 
   public string(length: number): string {
+    if (length === 0) {
+      return ''
+    }
     const result = this.buffer.toString(this.encoding, this.offset, this.offset + length)
     this.offset += length
     return result
@@ -43,11 +49,13 @@ export class BufferReader {
 
   public cstring(): string {
     const start = this.offset
-    let end = start
-    // eslint-disable-next-line no-empty
-    while (this.buffer[end++]) {}
-    this.offset = end
-    return this.buffer.toString(this.encoding, start, end - 1)
+    const end = this.buffer.indexOf(0, start)
+    if (end === -1) {
+      this.offset = this.buffer.length
+      return this.buffer.toString(this.encoding, start)
+    }
+    this.offset = end + 1
+    return end === start ? '' : this.buffer.toString(this.encoding, start, end)
   }
 
   public bytes(length: number): Buffer {
