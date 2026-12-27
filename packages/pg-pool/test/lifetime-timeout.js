@@ -8,13 +8,21 @@ const it = require('mocha').it
 const Pool = require('../')
 
 describe('lifetime timeout', () => {
-  it('connection lifetime should expire and remove the client', (done) => {
-    const pool = new Pool({ maxLifetimeSeconds: 1 })
-    pool.query('SELECT NOW()')
+  it('removes an expired idle client without another acquire or release', (done) => {
+    const pool = new Pool({ maxLifetimeSeconds: 1, idleTimeoutMillis: 0 })
+    const events = []
+    pool.on('acquire', () => events.push('acquire'))
+    pool.on('release', () => events.push('release'))
     pool.on('remove', () => {
+      expect(events).to.eql(['acquire', 'release'])
+      expect(pool.idleCount).to.equal(0)
       expect(pool.expiredCount).to.equal(0)
       expect(pool.totalCount).to.equal(0)
       done()
+    })
+    pool.connect((err, client) => {
+      if (err) return done(err)
+      client.release()
     })
   })
   it('connection lifetime should expire and remove the client after the client is done working', (done) => {

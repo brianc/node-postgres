@@ -312,15 +312,10 @@ class Pool extends EventEmitter {
     if (this.options.maxLifetimeSeconds !== 0) {
       const maxLifetimeTimeout = setTimeout(() => {
         this.log('ending client due to expired lifetime')
-        this._expired.add(client)
-        const idleIndex = this._idle.findIndex((idleItem) => idleItem.client === client)
-        if (idleIndex !== -1) {
-          this._acquireClient(
-            client,
-            new PendingItem((err, client, clientRelease) => clientRelease()),
-            idleListener,
-            false
-          )
+        if (this._idle.some((item) => item.client === client)) {
+          this._remove(client, this._pulseQueue.bind(this))
+        } else {
+          this._expired.add(client)
         }
       }, this.options.maxLifetimeSeconds * 1000)
 
