@@ -130,7 +130,7 @@ class Pool extends EventEmitter {
       this.log('pulse queue ended')
       return
     }
-    if (this.ending) {
+    if (this.ending && !this._pendingQueue.length) {
       this.log('pulse queue on ending')
       if (this._idle.length) {
         this._idle.slice().map((item) => {
@@ -151,6 +151,18 @@ class Pool extends EventEmitter {
     }
     // if we don't have any idle clients and we have no more room do nothing
     if (!this._idle.length && this._isFull()) {
+      return
+    }
+    // end() lets the requests queued before it have the clients the pool already has, but doesn't connect new ones:
+    // wait for a checked out client to come back, and fail the queue once none is left
+    if (!this._idle.length && this.ending) {
+      if (!this._clients.length) {
+        const queue = this._pendingQueue.splice(0)
+        for (const item of queue) {
+          item.callback(new Error('Cannot use a pool after calling end on the pool'))
+        }
+        this._pulseQueue()
+      }
       return
     }
     const pendingItem = this._pendingQueue.shift()
@@ -389,7 +401,8 @@ class Pool extends EventEmitter {
     this.emit('release', err, client)
 
     // TODO(bmc): expose a proper, public interface _queryable and _ending
-    if (err || this.ending || !client._queryable || client._ending || client._poolUseCount >= this.options.maxUses) {
+    const draining = this.ending && !this._pendingQueue.length
+    if (err || draining || !client._queryable || client._ending || client._poolUseCount >= this.options.maxUses) {
       if (client._poolUseCount >= this.options.maxUses) {
         this.log('remove expended client')
       }
