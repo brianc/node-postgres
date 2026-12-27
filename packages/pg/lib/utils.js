@@ -17,6 +17,11 @@ function escapeElement(elementRepresentation) {
   return '"' + escaped + '"'
 }
 
+function encodeBinary(view) {
+  const buf = view instanceof Buffer ? view : Buffer.from(view.buffer, view.byteOffset, view.byteLength)
+  return '\\\\x' + buf.toString('hex')
+}
+
 // convert a JS array to a postgres array literal
 // uses comma separator so won't work for types like box that use
 // a different array separator.
@@ -26,18 +31,20 @@ function arrayString(val) {
     if (i > 0) {
       result += ','
     }
-    let item = val[i]
+    const item = val[i]
     if (item == null) {
       result += 'NULL'
     } else if (Array.isArray(item)) {
       result += arrayString(item)
     } else if (ArrayBuffer.isView(item)) {
-      if (!(item instanceof Buffer)) {
-        item = Buffer.from(item.buffer, item.byteOffset, item.byteLength)
-      }
-      result += '\\\\x' + item.toString('hex')
+      result += encodeBinary(item)
     } else {
-      result += escapeElement(prepareValue(item))
+      const prepared = prepareValue(item)
+      if (ArrayBuffer.isView(prepared)) {
+        result += encodeBinary(prepared)
+      } else {
+        result += escapeElement(prepared)
+      }
     }
   }
   result += '}'
