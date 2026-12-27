@@ -24,6 +24,49 @@ describe('serializer', () => {
     )
   })
 
+  it('rejects null bytes in startup parameter names', function () {
+    const expected = serialize.startup({ user: 'brian' })
+    assert.throws(
+      () => serialize.startup({ user: 'brian', 'application_name\0search_path': 'public' }),
+      /Startup parameter names must not contain null bytes/
+    )
+    assert.deepEqual(serialize.startup({ user: 'brian' }), expected)
+  })
+
+  it('rejects null bytes in startup parameter values', function () {
+    assert.throws(
+      () => serialize.startup({ user: 'brian', application_name: 'demo\0search_path\0public' }),
+      /Startup parameter values must not contain null bytes/
+    )
+  })
+
+  it('does not corrupt subsequent messages after rejecting startup parameters', function () {
+    const expected = serialize.startup({ user: 'brian', database: 'bang' })
+    const invalidValues = ['demo\0search_path\0public', 42, false, null, undefined, Buffer.from('demo')]
+    for (const value of invalidValues) {
+      assert.throws(() =>
+        serialize.startup({
+          user: 'brian',
+          // @ts-expect-error Exercise invalid values passed by JavaScript callers.
+          application_name: value,
+        })
+      )
+      assert.deepEqual(serialize.startup({ user: 'brian', database: 'bang' }), expected)
+      assert.deepEqual(serialize.query('select 1'), new BufferList().addCString('select 1').join(true, 'Q'))
+    }
+  })
+
+  it('serializes the validated snapshot of startup parameters', function () {
+    let reads = 0
+    const actual = serialize.startup({
+      get application_name() {
+        return ++reads === 1 ? 'demo' : 'demo\0search_path\0public'
+      },
+    })
+    assert.deepEqual(actual, serialize.startup({ application_name: 'demo' }))
+    assert.equal(reads, 1)
+  })
+
   it('builds password message', function () {
     const actual = serialize.password('!')
     assert.deepEqual(actual, new BufferList().addCString('!').join(true, 'p'))
