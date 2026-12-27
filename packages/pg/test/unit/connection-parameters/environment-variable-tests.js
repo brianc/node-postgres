@@ -121,6 +121,47 @@ testVal('verify-ca', true)
 testVal('verify-full', true)
 testVal('no-verify', { rejectUnauthorized: false })
 
+suite.test('ConnectionParameters reads the remaining PG* environment variables', function () {
+  clearEnv()
+  process.env.PGBINARY = 'true'
+  process.env.PGOPTIONS = '-c geqo=off'
+  process.env.PGCLIENT_ENCODING = 'LATIN1'
+  process.env.PGREPLICATION = 'database'
+  process.env.PGAPPNAME = 'env-app'
+
+  const subject = new ConnectionParameters()
+  assert.equal(subject.binary, 'true', 'env binary')
+  assert.equal(subject.options, '-c geqo=off', 'env options')
+  assert.equal(subject.client_encoding, 'LATIN1', 'env client_encoding')
+  assert.equal(subject.replication, 'database', 'env replication')
+  assert.equal(subject.application_name, 'env-app', 'env application_name')
+})
+
+suite.test(
+  'ConnectionParameters does not read timeouts or fallback_application_name from the environment',
+  function () {
+    clearEnv()
+    process.env.PGSTATEMENT_TIMEOUT = '1000'
+    process.env.PGLOCK_TIMEOUT = '1000'
+    process.env.PGIDLE_IN_TRANSACTION_SESSION_TIMEOUT = '1000'
+    process.env.PGQUERY_TIMEOUT = '1000'
+    process.env.PGFALLBACK_APPLICATION_NAME = 'env-fallback'
+
+    const subject = new ConnectionParameters()
+    assert.equal(subject.statement_timeout, defaults.statement_timeout)
+    assert.equal(subject.lock_timeout, defaults.lock_timeout)
+    assert.equal(subject.idle_in_transaction_session_timeout, defaults.idle_in_transaction_session_timeout)
+    assert.equal(subject.query_timeout, defaults.query_timeout)
+    assert.equal(subject.fallback_application_name, defaults.fallback_application_name)
+  }
+)
+
+suite.test('connection-parameters reads environment variables only by literal name', function () {
+  const source = require('fs').readFileSync(require.resolve('../../../lib/connection-parameters'), 'utf8')
+  const code = source.replace(/\/\/.*$/gm, '')
+  assert.ok(!/process\.env\s*\[/.test(code), 'no computed process.env[...] access')
+})
+
 // restore process.env
 for (const key in realEnv) {
   process.env[key] = realEnv[key]
