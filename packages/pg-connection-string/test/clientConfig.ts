@@ -110,6 +110,29 @@ describe('toClientConfig', function () {
     expect(clientConfig.database).to.equal('lala')
     expect(clientConfig.ssl).to.deep.equal({})
   })
+
+  it('converts multi-host hosts and ports', function () {
+    const config = parse('postgresql://u:p@h1:5432,h2:5433/db?target_session_attrs=read-write')
+    const clientConfig = toClientConfig(config)
+
+    expect(clientConfig.host).to.deep.equal(['h1', 'h2'])
+    expect(clientConfig.port).to.deep.equal([5432, 5433])
+    expect(clientConfig.target_session_attrs).to.equal('read-write')
+  })
+
+  it('converts mixed multi-host ports with omitted port as undefined', function () {
+    const config = parse('postgresql://u:p@h1:5432,h2/db')
+    const clientConfig = toClientConfig(config)
+
+    expect(clientConfig.host).to.deep.equal(['h1', 'h2'])
+    expect(clientConfig.port).to.deep.equal([5432, undefined])
+  })
+
+  it('handles invalid port inside an array', function () {
+    const config = parse('postgresql://u:p@h1:5432,h2:5433/db')
+    config.port = ['5432', 'bogus']
+    expect(() => toClientConfig(config)).to.throw(/Invalid port: bogus/)
+  })
 })
 
 describe('parseIntoClientConfig', function () {
@@ -121,5 +144,13 @@ describe('parseIntoClientConfig', function () {
     clientConfig.host?.should.equal('boom')
     clientConfig.port?.should.equal(381)
     clientConfig.database?.should.equal('lala')
+  })
+
+  it('converts multi-host url', function () {
+    const clientConfig = parseIntoClientConfig('postgresql://u:p@h1:5432,h2:5433/db?target_session_attrs=read-write')
+
+    expect(clientConfig.host).to.deep.equal(['h1', 'h2'])
+    expect(clientConfig.port).to.deep.equal([5432, 5433])
+    expect(clientConfig.target_session_attrs).to.equal('read-write')
   })
 })
