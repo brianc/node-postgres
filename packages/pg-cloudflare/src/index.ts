@@ -10,6 +10,7 @@ export class CloudflareSocket extends EventEmitter {
 
   private _upgrading = false
   private _upgraded = false
+  private _ending = false
   private _cfSocket: Socket | null = null
   private _cfWriter: WritableStreamDefaultWriter | null = null
   private _cfReader: ReadableStreamDefaultReader | null = null
@@ -110,6 +111,7 @@ export class CloudflareSocket extends EventEmitter {
 
   end(data = Buffer.alloc(0), encoding: BufferEncoding = 'utf8', callback: (...args: unknown[]) => void = () => {}) {
     log('ending CF socket')
+    this._ending = true
     this.write(data, encoding, (err) => {
       const socket = this._cfSocket
       const closePromise = socket?.close()
@@ -163,7 +165,14 @@ export class CloudflareSocket extends EventEmitter {
           this._upgraded = true
         }
       })
-      .catch((e) => this.emit('error', e))
+      .catch((e) => {
+        // workerd can reject `closed` with undefined: https://github.com/cloudflare/workerd/issues/6479
+        if (!this._ending) this.emit('error', e ?? new Error('Connection closed unexpectedly'))
+        if (this._cfSocket === socket) {
+          this._cfSocket = null
+          this.emit('close')
+        }
+      })
   }
 }
 
