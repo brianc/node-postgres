@@ -94,4 +94,10 @@ describe('close', function () {
       connection.sync = sync
     }
   })
+  it('settles read if closed before query fails', async function () {
+    const cursor = this.client.query(new Cursor('asdfdffsdf'))
+    const readPromise = cursor.read(1)
+    await cursor.close()
+    await assert.rejects(readPromise)
+  })
 })

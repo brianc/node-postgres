@@ -157,9 +157,24 @@ class Cursor extends EventEmitter {
     this.connection.sync()
   }
 
+  _failCallbacks(msg) {
+    if (this._cb) {
+      const cb = this._cb
+      this._cb = null
+      cb(msg)
+    }
+    for (let i = 0; i < this._queue.length; i++) {
+      this._queue[i][1].call(this, msg)
+    }
+    this._queue.length = 0
+  }
+
   handleError(msg) {
     // If this cursor has already closed, don't try to handle the error.
-    if (this.state === 'done') return
+    if (this.state === 'done') {
+      this._failCallbacks(msg)
+      return
+    }
 
     // If we're in an initialized state we've never been submitted
     // and don't have a connection instance reference yet.
@@ -175,16 +190,7 @@ class Cursor extends EventEmitter {
 
     this.state = 'error'
     this._error = msg
-    // satisfy any waiting callback
-    if (this._cb) {
-      this._cb(msg)
-    }
-    // dispatch error to all waiting callbacks
-    for (let i = 0; i < this._queue.length; i++) {
-      const queuedCallback = this._queue[i][1]
-      queuedCallback.call(this, msg)
-    }
-    this._queue.length = 0
+    this._failCallbacks(msg)
 
     if (this.listenerCount('error') > 0) {
       // only dispatch error events if we have a listener
