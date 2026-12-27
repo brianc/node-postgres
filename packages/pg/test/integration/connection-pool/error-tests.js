@@ -87,6 +87,7 @@ suite.test('connection-level errors cause queued queries to fail', (cb) => {
             assert.equal(err.message, 'terminating connection due to administrator command')
           } else {
             assert.equal(err.message, 'Connection terminated unexpectedly')
+            assert.equal(err.code, 'CONNECTION_TERMINATED_UNEXPECTEDLY')
           }
 
           done(err)

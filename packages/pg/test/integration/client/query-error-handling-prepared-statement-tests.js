@@ -22,6 +22,7 @@ suite.test('client end during query execution of prepared statement', function (
         queryConfig,
         assert.calls(function (err, result) {
           assert.equal(err.message, 'Connection terminated')
+          assert.equal(err.code, undefined)
           done()
         })
       )

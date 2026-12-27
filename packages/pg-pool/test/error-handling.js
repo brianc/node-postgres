@@ -228,13 +228,13 @@ describe('pool error handling', function () {
       pool.connect((err) => {
         expect(err).to.be.an(Error)
         if (err.code) {
-          expect(err.code).to.be('ECONNRESET')
+          expect(['ECONNRESET', 'CONNECTION_TERMINATED_UNEXPECTEDLY']).to.contain(err.code)
         }
       })
       pool.connect((err) => {
         expect(err).to.be.an(Error)
         if (err.code) {
-          expect(err.code).to.be('ECONNRESET')
+          expect(['ECONNRESET', 'CONNECTION_TERMINATED_UNEXPECTEDLY']).to.contain(err.code)
         }
         closeServer.close(() => {
           pool.end(done)
