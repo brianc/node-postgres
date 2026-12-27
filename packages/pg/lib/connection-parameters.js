@@ -167,11 +167,11 @@ class ConnectionParameters {
     if (this.host) {
       params.push('host=' + quoteParamValue(this.host))
     }
-    if (this.isDomainSocket) {
-      return cb(null, params.join(' '))
-    }
     if (this.client_encoding) {
       params.push('client_encoding=' + quoteParamValue(this.client_encoding))
+    }
+    if (this.isDomainSocket) {
+      return cb(null, params.join(' '))
     }
     dns.lookup(this.host, function (err, address) {
       if (err) return cb(err, null)
