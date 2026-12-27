@@ -1,6 +1,11 @@
 import { SocketOptions, Socket, TlsOptions } from 'cloudflare:sockets'
 import { EventEmitter } from 'events'
 
+// the loaded module, kept so an isolate imports `cloudflare:sockets` once: the Workers runtime refuses a dynamic
+// import while the isolate is over its memory limit, which would fail an otherwise healthy connection. Only the
+// resolved module is kept, never the pending promise, since Workers forbid sharing a promise across requests.
+let socketsModule: typeof import('cloudflare:sockets') | undefined
+
 /**
  * Wrapper around the Cloudflare built-in socket that can be used by the `Connection`.
  */
@@ -37,7 +42,7 @@ export class CloudflareSocket extends EventEmitter {
       if (connectListener) this.once('connect', connectListener)
 
       const options: SocketOptions = this.ssl ? { secureTransport: 'starttls' } : {}
-      const mod = await import('cloudflare:sockets')
+      const mod = socketsModule ?? (socketsModule = await import('cloudflare:sockets'))
       const connect = mod.connect
       this._cfSocket = connect(`${host}:${port}`, options)
       this._cfWriter = this._cfSocket.writable.getWriter()
