@@ -48,6 +48,19 @@ Buffer instances are unchanged.
 
 Converted to a string that describes a Postgres array. Each array item is recursively converted using the rules described here.
 
+An array of plain objects is converted to a PostgreSQL array with each object serialized to JSON separately.
+If you want a single `json` or `jsonb` value containing a JSON array, call `JSON.stringify` on the array before passing it as a parameter.
+
+```js
+const items = [{ name: 'Ada' }, { name: 'Grace' }]
+
+// A PostgreSQL array of JSONB values.
+await client.query('SELECT $1::jsonb[] AS items', [items])
+
+// One JSONB value containing a JSON array.
+await client.query('SELECT $1::jsonb AS items', [JSON.stringify(items)])
+```
+
 **Object**
 
 If a parameterized value has the method `toPostgres` then it will be called and its return value will be used in the query.
