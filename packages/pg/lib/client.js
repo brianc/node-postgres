@@ -100,6 +100,7 @@ class Client extends EventEmitter {
     this._sentQueryQueue = []
     this.pipeline = Boolean(c.pipeline)
     this.binary = c.binary || defaults.binary
+    this.queryMode = c.queryMode
     this.processID = null
     this.secretKey = null
     this.ssl = this.connectionParameters.ssl || false
@@ -685,6 +686,9 @@ class Client extends EventEmitter {
       }
     } else {
       query = new Query(config, values, callback)
+      if (query.queryMode === undefined) {
+        query.queryMode = this.queryMode
+      }
       if (!query.callback) {
         result = new this._Promise((resolve, reject) => {
           query.callback = (err, res) => (err ? reject(err) : resolve(res))
