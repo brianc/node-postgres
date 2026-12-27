@@ -109,3 +109,22 @@ test('multiple dangerous column names handled safely', function () {
   assert.strictEqual(row['__defineGetter__'], 'd')
   assert.strictEqual(row.id, 1)
 })
+
+test('__proto__ column with null value and duplicate __proto__ columns are handled safely', function () {
+  const result = new Result()
+  result.addFields([
+    { name: '__proto__', dataTypeID: 25, format: 'text' },
+    { name: '__proto__', dataTypeID: 25, format: 'text' },
+    { name: 'id', dataTypeID: 23, format: 'text' },
+  ])
+  const row = result.parseRow([null, 'second', '1'])
+
+  assert.strictEqual(Object.getPrototypeOf(row), Object.prototype)
+  assert.strictEqual(Object.getOwnPropertyDescriptor(row, '__proto__').value, 'second')
+  assert.strictEqual(row.id, 1)
+
+  const nullRow = result.parseRow(['first', null, '2'])
+  assert.strictEqual(Object.getPrototypeOf(nullRow), Object.prototype)
+  assert.strictEqual(Object.getOwnPropertyDescriptor(nullRow, '__proto__').value, null)
+  assert.strictEqual(nullRow.id, 2)
+})
