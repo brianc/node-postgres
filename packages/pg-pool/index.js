@@ -267,8 +267,8 @@ class Pool extends EventEmitter {
       if (tid) {
         clearTimeout(tid)
       }
-      client.on('error', idleListener)
       if (err) {
+        client.on('error', idleListener)
         this.log('client failed to connect', err)
         // remove the dead client from our list of clients
         this._clients = this._clients.filter((c) => c !== client)
@@ -286,20 +286,29 @@ class Pool extends EventEmitter {
         this.log('new client connected')
 
         if (this.options.onConnect) {
-          this._promiseTry(() => this.options.onConnect(client)).then(
-            () => {
-              this._afterConnect(client, pendingItem, idleListener)
-            },
-            (hookErr) => {
-              this._clients = this._clients.filter((c) => c !== client)
-              client.end(() => {
-                this._pulseQueue()
-                if (!pendingItem.timedOut) {
-                  pendingItem.callback(hookErr, undefined, NOOP)
-                }
-              })
-            }
-          )
+          // Until setup finishes, a client error belongs to this checkout.
+          // The hook may still resolve or reject after the connection fails.
+          let failed = false
+          const failSetup = (err) => {
+            if (failed) return
+            failed = true
+            client.removeListener('error', failSetup)
+            client.on('error', NOOP)
+            this._clients = this._clients.filter((c) => c !== client)
+            client.end(() => {
+              this._pulseQueue()
+              if (!pendingItem.timedOut) {
+                pendingItem.callback(err, undefined, NOOP)
+              }
+            })
+          }
+
+          client.on('error', failSetup)
+          this._promiseTry(() => this.options.onConnect(client)).then(() => {
+            if (failed) return
+            client.removeListener('error', failSetup)
+            this._afterConnect(client, pendingItem, idleListener)
+          }, failSetup)
           return
         }
 
@@ -309,6 +318,7 @@ class Pool extends EventEmitter {
   }
 
   _afterConnect(client, pendingItem, idleListener) {
+    client.on('error', idleListener)
     if (this.options.maxLifetimeSeconds !== 0) {
       const maxLifetimeTimeout = setTimeout(() => {
         this.log('ending client due to expired lifetime')

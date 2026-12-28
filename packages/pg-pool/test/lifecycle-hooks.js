@@ -55,6 +55,55 @@ describe('lifecycle hooks', () => {
     await pool.end()
   })
 
+  it('does not acquire a client that errored before onConnect resolved', async () => {
+    const failure = new Error('connection lost during setup')
+    const pool = new Pool({
+      onConnect: async (client) => {
+        await Promise.resolve()
+        client.emit('error', failure)
+      },
+    })
+    const events = []
+    pool.on('error', () => events.push('error'))
+    pool.on('connect', () => events.push('connect'))
+    pool.on('acquire', () => events.push('acquire'))
+
+    const error = await pool.connect().then(
+      (client) => client.release(),
+      (err) => err
+    )
+    await pool.end()
+    expect(error).to.equal(failure)
+    expect(events).to.eql([])
+  })
+
+  it('serves the next waiter even if the failed client still has a pending hook', async () => {
+    const failure = new Error('connection lost during setup')
+    let rejectSetup
+    const pool = new Pool({
+      max: 1,
+      onConnect: (client) => {
+        if (rejectSetup) return
+        return new Promise((resolve, reject) => {
+          rejectSetup = reject
+          setImmediate(() => client.emit('error', failure))
+        })
+      },
+    })
+
+    const errors = []
+    pool.connect((err) => errors.push(err))
+    const result = await pool.query('SELECT 1 AS num')
+    expect(result.rows[0].num).to.equal(1)
+    expect(pool.waitingCount).to.equal(0)
+
+    rejectSetup(new Error('late hook rejection'))
+    await new Promise((resolve) => setImmediate(resolve))
+    await pool.end()
+    expect(errors).to.have.length(1)
+    expect(errors[0]).to.equal(failure)
+  })
+
   it('calls onConnect when using pool.query', async () => {
     const pool = new Pool({
       onConnect: async (client) => {
