@@ -26,11 +26,14 @@ const client = await pool.connect()
 const text = 'SELECT * FROM my_large_table WHERE something > $1'
 const values = [10]
 
-const cursor = client.query(new Cursor(text, values))
-
-const { rows } = await cursor.read(100)
-console.log(rows.length) // 100 (unless the table has fewer than 100 rows)
-client.release()
+try {
+  const cursor = client.query(new Cursor(text, values))
+  const rows = await cursor.read(100)
+  await cursor.close()
+  console.log(rows.length) // up to 100
+} finally {
+  client.release()
+}
 ```
 
 ```ts
@@ -46,15 +49,14 @@ type CursorQueryConfig {
 
 ## read
 
-### `cursor.read(rowCount: Number) => Promise<pg.Result>`
+### `cursor.read(rowCount: Number) => Promise<Array>`
 
-Read `rowCount` rows from the cursor instance. The callback will be called when the rows are available, loaded into memory, parsed, and converted to JavaScript types.
-
-If the cursor has read to the end of the result sets all subsequent calls to cursor#read will return a 0 length array of rows. Calling `read` on a cursor that has read to the end.
+Read up to `rowCount` rows. The promise resolves to an array of parsed rows. Once the cursor reaches the end, subsequent reads return an empty array.
 
 Here is an example of reading to the end of a cursor:
 
 ```js
+import assert from 'node:assert'
 import { Pool } from 'pg'
 import Cursor from 'pg-cursor'
 
@@ -67,7 +69,25 @@ assert(rows.length == 6)
 
 rows = await cursor.read(100)
 assert(rows.length == 0)
+client.release()
 ```
+
+## fields
+
+After the first successful `read()`, `cursor.fields` contains the column descriptions in query order, even if the query returned no rows. It is empty before PostgreSQL describes the result and for commands without result columns.
+
+With `rowMode: 'array'`, each field describes the value at the same index in every row. This preserves duplicate column names.
+
+```js
+const sql = "SELECT 1 AS id, 'A'::text AS id"
+const cursor = client.query(new Cursor(sql, [], { rowMode: 'array' }))
+const rows = await cursor.read(10)
+console.log(rows) // [[1, 'A']]
+console.log(cursor.fields.map((field) => field.name)) // ['id', 'id']
+console.log(cursor.fields.map((field) => field.dataTypeID)) // [23, 25]
+```
+
+Treat these fields as read-only. The cursor uses the same descriptors to parse rows and exposes them as `result.fields` in the `read` callback.
 
 ## close
 

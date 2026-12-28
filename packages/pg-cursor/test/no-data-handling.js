@@ -18,6 +18,7 @@ describe('queries with no data', function () {
     cursor.read(100, function (err, rows) {
       assert.ifError(err)
       assert.strictEqual(rows.length, 0)
+      assert.deepStrictEqual(cursor.fields, [])
       done()
     })
   })

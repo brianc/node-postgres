@@ -1,5 +1,5 @@
 import { Readable } from 'stream'
-import { Submittable, Connection } from 'pg'
+import { Submittable, Connection, FieldDef } from 'pg'
 import Cursor from 'pg-cursor'
 
 interface QueryStreamConfig {
@@ -46,6 +46,10 @@ class QueryStream extends Readable implements Submittable {
 
     // pg client sets types via _result property
     this._result = this.cursor._result
+  }
+
+  public get fields(): readonly FieldDef[] {
+    return this._result.fields
   }
 
   public submit(connection: Connection): void {
