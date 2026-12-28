@@ -126,6 +126,7 @@ describe('cursor', function () {
       assert.ifError(err)
       assert.strictEqual(rows.length, 1)
       assert.strictEqual(rows, result.rows)
+      assert.strictEqual(cursor.fields, result.fields)
       assert.deepStrictEqual(
         result.fields.map((f) => f.name),
         ['num']

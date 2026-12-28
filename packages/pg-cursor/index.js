@@ -26,6 +26,10 @@ class Cursor extends EventEmitter {
     this._rowDescription = this._rowDescription.bind(this)
   }
 
+  get fields() {
+    return this._result.fields
+  }
+
   _ifNoData() {
     if (this.state !== 'done' && this.state !== 'error') {
       this.state = 'idle'

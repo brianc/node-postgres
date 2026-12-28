@@ -36,6 +36,21 @@ This is especially useful when doing [ETL](http://en.wikipedia.org/wiki/Extract,
 
 _note: this module only works with the JavaScript client, and does not work with the native bindings. libpq doesn't expose the protocol at a level where a cursor can be manipulated directly_
 
+## column metadata
+
+`stream.fields` contains the column descriptions in query order by the time the first row arrives. You can also read it after the stream ends, even if a `SELECT` returned no rows. It is empty before PostgreSQL describes the result and for commands without result columns.
+
+With `rowMode: 'array'`, each field describes the value at the same position in the row. Treat the descriptors as read-only.
+
+```js
+const sql = "SELECT 1 AS id, 'A'::text AS id"
+const stream = client.query(new QueryStream(sql, [], { rowMode: 'array' }))
+for await (const row of stream) {
+  console.log(stream.fields.map((field, i) => [field.name, row[i]]))
+  // [['id', 1], ['id', 'A']]
+}
+```
+
 ## contribution
 
 I'm very open to contribution! Open a pull request with your code or idea and we'll talk about it. If it's not way insane we'll merge it in too: isn't open source awesome?
