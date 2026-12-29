@@ -1,5 +1,6 @@
 'use strict'
 const net = require('net')
+const { EventEmitter } = require('events')
 const co = require('co')
 const expect = require('expect.js')
 
@@ -47,6 +48,46 @@ describe('pool error handling', function () {
     }
     pool.end()
     expect(caught).to.be(true)
+  })
+
+  it('releases once if client.query throws and its callback runs later', function () {
+    const pool = new Pool()
+    const client = new EventEmitter()
+    const failure = new Error('query failed')
+    const releases = []
+    const callbacks = []
+    let finish
+    pool.connect = (cb) => cb(null, client)
+    client.release = (err) => releases.push(err)
+    client.query = (text, values, cb) => {
+      finish = cb
+      throw failure
+    }
+
+    pool.query('SELECT 1', (err) => callbacks.push(err))
+    expect(client.listenerCount('error')).to.be(0)
+    finish()
+    expect(releases).to.have.length(1)
+    expect(releases[0]).to.be(failure)
+    expect(callbacks).to.have.length(1)
+    expect(callbacks[0]).to.be(failure)
+  })
+
+  it('preserves an exception thrown by a synchronous query callback', function () {
+    const pool = new Pool()
+    const client = new EventEmitter()
+    const failure = new Error('callback failed')
+    let releases = 0
+    pool.connect = (cb) => cb(null, client)
+    client.release = () => releases++
+    client.query = (text, values, cb) => cb(null, {})
+
+    expect(() => {
+      pool.query('SELECT 1', () => {
+        throw failure
+      })
+    }).to.throwError((err) => expect(err).to.be(failure))
+    expect(releases).to.be(1)
   })
 
   describe('calling release more than once', () => {

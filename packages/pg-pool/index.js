@@ -478,8 +478,12 @@ class Pool extends EventEmitter {
           return cb(undefined, res)
         })
       } catch (err) {
-        client.release(err)
-        return cb(err)
+        // A synchronous callback may have already released the client and thrown.
+        if (clientReleased) {
+          throw err
+        }
+        client.removeListener('error', onError)
+        return onError(err)
       }
     })
     return response.result
