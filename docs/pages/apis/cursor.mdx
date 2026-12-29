@@ -26,11 +26,20 @@ const client = await pool.connect()
 const text = 'SELECT * FROM my_large_table WHERE something > $1'
 const values = [10]
 
-const cursor = client.query(new Cursor(text, values))
-
-const { rows } = await cursor.read(100)
-console.log(rows.length) // 100 (unless the table has fewer than 100 rows)
-client.release()
+let discardClient = false
+try {
+  const cursor = client.query(new Cursor(text, values))
+  const rows = await cursor.read(100)
+  console.log(rows.length) // Up to 100 rows
+  // Close the cursor before reusing the client.
+  await cursor.close()
+} catch (err) {
+  // A failed read or close may leave the cursor or connection unusable.
+  discardClient = true
+  throw err
+} finally {
+  client.release(discardClient)
+}
 ```
 
 ```ts
@@ -46,31 +55,37 @@ type CursorQueryConfig {
 
 ## read
 
-### `cursor.read(rowCount: Number) => Promise<pg.Result>`
+### `cursor.read(rowCount: Number) => Promise<Array>`
 
-Read `rowCount` rows from the cursor instance. The callback will be called when the rows are available, loaded into memory, parsed, and converted to JavaScript types.
-
-If the cursor has read to the end of the result sets all subsequent calls to cursor#read will return a 0 length array of rows. Calling `read` on a cursor that has read to the end.
+Read up to `rowCount` rows from the cursor instance. The promise resolves to an array of rows, not a `pg.Result` object. If the cursor has read to the end of the result set, subsequent calls to `read` resolve to an empty array.
 
 Here is an example of reading to the end of a cursor:
 
 ```js
+import assert from 'node:assert/strict'
 import { Pool } from 'pg'
 import Cursor from 'pg-cursor'
 
 const pool = new Pool()
 const client = await pool.connect()
-const cursor = client.query(new Cursor('select * from generate_series(0, 5)'))
+let discardClient = false
+try {
+  const cursor = client.query(new Cursor('select * from generate_series(0, 5)'))
+  let rows = await cursor.read(100)
+  assert(rows.length === 6)
 
-let rows = await cursor.read(100)
-assert(rows.length == 6)
-
-rows = await cursor.read(100)
-assert(rows.length == 0)
+  rows = await cursor.read(100)
+  assert(rows.length === 0)
+} catch (err) {
+  discardClient = true
+  throw err
+} finally {
+  client.release(discardClient)
+}
 ```
 
 ## close
 
 ### `cursor.close() => Promise<void>`
 
-Used to close the cursor early. If you want to stop reading from the cursor before you get all of the rows returned, call this.
+Used to close the cursor early. If you stop reading before all rows are returned, await `close()` before releasing a pooled client. Once the cursor is exhausted, you can return the client without closing it again. If a read or close fails and you cannot establish the connection is safe to reuse, discard the client with `client.release(true)` rather than returning it to the pool.
