@@ -68,3 +68,17 @@ suite.test('cleartext password auth does not crash with null password using pg-p
   await wait.until()
   assert.equal(client.password, 'quz')
 })
+
+suite.test('connect preserves a database error from a password query', async function () {
+  const error = new helper.pg.DatabaseError('password query failed', 0, 'error')
+  const stack = error.stack
+  const client = new helper.Client({
+    stream: new helper.MemoryStream(),
+    password: async () => {
+      throw error
+    },
+  })
+  const connected = client.connect()
+  client.connection.emit('authenticationCleartextPassword')
+  await assert.rejects(connected, (err) => err === error && err.stack === stack)
+})
