@@ -250,19 +250,27 @@ await client.end()
 client.on('error', (err: Error) => void) => void
 ```
 
-When the client is in the process of connecting, dispatching a query, or disconnecting it will catch and forward errors from the PostgreSQL server to the respective `client.connect` `client.query` or `client.end` promise; however, the client maintains a long-lived connection to the PostgreSQL back-end and due to network partitions, back-end crashes, fail-overs, etc the client can (and over a long enough time period _will_) eventually be disconnected while it is idle. To handle this you may want to attach an error listener to a client to catch errors. Here's a contrived example:
+Handle both rejected promises and `error` events. For example, a failed connection attempt rejects `client.connect()` and a SQL error rejects `client.query()`. Once connected, the client can also emit an `error` event if the connection fails, even while a query is running. If the client is idle, there is no pending query promise to reject.
+
+Register an `error` listener before calling `connect()`, even for a single query. A `try...catch` around the awaited calls cannot handle an event emitted between calls. Without a listener, an unhandled [`error` event](https://nodejs.org/api/events.html#error-events) can terminate the process.
 
 ```js
-const client = new pg.Client()
-client.connect()
+import { Client } from 'pg'
 
+const client = new Client()
 client.on('error', (err) => {
-  console.error('something bad has happened!', err.stack)
+  console.error('Unexpected connection error', err)
 })
 
-// walk over to server, unplug network cable
-
-// process output: 'something bad has happened!' followed by stacktrace :P
+try {
+  await client.connect()
+  const result = await client.query('SELECT 1 AS value')
+  console.log(result.rows[0].value)
+} catch (err) {
+  console.error('Connection or query failed', err)
+} finally {
+  await client.end()
+}
 ```
 
 ### end
