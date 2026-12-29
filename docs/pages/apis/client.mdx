@@ -180,12 +180,31 @@ query.on('error', (err) => {
 
 ## client.end
 
-Disconnects the client from the PostgreSQL server.
+Disconnects the client from the PostgreSQL server. Use this for a client you created with `new Client()`.
+
+If you got the client from `pool.connect()`, call [`client.release()`](#clientrelease) instead. Calling `client.end()` closes the connection but leaves the client checked out. This ties up a slot in the pool and can leave `pool.end()` waiting indefinitely.
 
 ```js
 await client.end()
 console.log('client has disconnected')
 ```
+
+## client.release
+
+The pool adds `release` to clients you check out with `pool.connect()`. Call it once when you finish using the client. A `finally` block ensures the client is released even if the query fails.
+
+```js
+const client = await pool.connect()
+try {
+  await client.query('SELECT 1')
+} finally {
+  client.release()
+}
+```
+
+To discard the connection and free its slot, call `client.release(true)` instead of `client.release()`. See [releasing clients](/apis/pool#releasing-clients).
+
+For a single query, [`pool.query()`](/apis/pool#poolquery) handles checkout and release for you.
 
 ## client.getTransactionStatus
 
