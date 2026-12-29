@@ -1,4 +1,5 @@
 'use strict'
+const assert = require('assert')
 const helper = require('../test-helper')
 const pg = helper.pg
 
@@ -40,3 +41,14 @@ suite.test('promise API async stack trace in client', async function outerFuncti
     }
   }
 })
+
+if (!helper.args.native) {
+  suite.test('promise API async stack trace on connection failure', async function () {
+    async function openConnection() {
+      const client = new pg.Client({ database: 'nonexistent_database' })
+      await client.connect()
+    }
+
+    await assert.rejects(openConnection(), { code: '3D000', stack: /openConnection/ })
+  })
+}

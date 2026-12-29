@@ -243,6 +243,12 @@ class Client extends EventEmitter {
           resolve(this)
         }
       })
+    }).catch((err) => {
+      // A password provider can throw a database error from a different connection.
+      if (err === this._connectionErrorMessage) {
+        Error.captureStackTrace(err)
+      }
+      throw err
     })
   }
 
@@ -425,6 +431,9 @@ class Client extends EventEmitter {
   // handle error messages from the postgres backend
   _handleErrorMessage(msg) {
     if (this._connecting) {
+      if (!this._connectionError) {
+        this._connectionErrorMessage = msg
+      }
       return this._handleErrorWhileConnecting(msg)
     }
     const activeQuery = this._getActiveQuery()
