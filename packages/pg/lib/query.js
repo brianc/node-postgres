@@ -27,7 +27,8 @@ class Query extends EventEmitter {
     if (process.domain && this.callback) {
       this.callback = process.domain.bind(this.callback)
     }
-    this._result = new Result(this._rowMode, this.types)
+    // an array holds the parameter types of the statement, not type parsers for its rows
+    this._result = new Result(this._rowMode, Array.isArray(this.types) ? undefined : this.types)
 
     // potential for multiple results
     this._results = this._result
