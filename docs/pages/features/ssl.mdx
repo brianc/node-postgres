@@ -5,6 +5,21 @@ slug: /features/ssl
 
 node-postgres supports TLS/SSL connections to your PostgreSQL server as long as the server is configured to support it. When instantiating a pool or a client you can provide an `ssl` property on the config object and it will be passed to the constructor for the [node TLSSocket](https://nodejs.org/api/tls.html#tls_class_tls_tlssocket).
 
+## Server certificate authentication
+
+If the PostgreSQL server requires TLS but does not require a client certificate, you can enable TLS with `ssl: true`. When the server certificate is signed by a CA trusted by Node.js, no client `key` or `cert` is required. For a private CA, supply its certificate with `ssl: { ca: ... }`. Keep certificate verification enabled.
+
+```js
+import fs from 'node:fs'
+
+const config = {
+  host: 'database.example.com',
+  ssl: { ca: fs.readFileSync('/path/to/server-certificates/root.crt') },
+}
+```
+
+Only add the client `key` and `cert` when the server requires client-certificate authentication.
+
 ## Self-signed cert
 
 Here's an example of a configuration you can use to connect a client or a pool to a PostgreSQL server.
