@@ -297,7 +297,8 @@ const parseField = (reader: BufferReader) => {
 }
 
 const parseParameterDescriptionMessage = (reader: BufferReader) => {
-  const parameterCount = reader.int16()
+  // PostgreSQL supports up to 65535 query parameters.
+  const parameterCount = reader.uint16()
   const message = new ParameterDescriptionMessage(LATEINIT_LENGTH, parameterCount)
   for (let i = 0; i < parameterCount; i++) {
     // OIDs are unsigned, same as dataTypeID in parseField above
