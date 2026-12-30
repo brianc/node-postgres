@@ -26,18 +26,18 @@ function arrayString(val) {
     if (i > 0) {
       result += ','
     }
-    let item = val[i]
+    const value = val[i]
+    if (Array.isArray(value)) {
+      result += arrayString(value)
+      continue
+    }
+    const item = prepareValue(value)
     if (item == null) {
       result += 'NULL'
-    } else if (Array.isArray(item)) {
-      result += arrayString(item)
-    } else if (ArrayBuffer.isView(item)) {
-      if (!(item instanceof Buffer)) {
-        item = Buffer.from(item.buffer, item.byteOffset, item.byteLength)
-      }
+    } else if (Buffer.isBuffer(item)) {
       result += '\\\\x' + item.toString('hex')
     } else {
-      result += escapeElement(prepareValue(item))
+      result += escapeElement(item)
     }
   }
   result += '}'

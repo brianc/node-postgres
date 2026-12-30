@@ -200,6 +200,12 @@ test('prepareValue: objects with simple toPostgres prepared properly', function 
   assert.strictEqual(out, 'zomgcustom!')
 })
 
+test('prepareValue: array elements can return null or binary data from toPostgres', function () {
+  const nullable = { toPostgres: () => null }
+  const binary = { toPostgres: () => Buffer.from('dead', 'hex') }
+  assert.strictEqual(utils.prepareValue([nullable, binary]), '{NULL,\\\\xdead}')
+})
+
 test('prepareValue: buffer array prepared properly', function () {
   const buffer1 = Buffer.from('dead', 'hex')
   const buffer2 = Buffer.from('beef', 'hex')
