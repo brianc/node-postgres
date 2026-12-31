@@ -22,6 +22,10 @@ function parse(str, options = {}) {
     str = encodeURI(str).replace(/%25(\d\d)/g, '%$1')
   }
 
+  // A relative string is resolved against a dummy base URL below; its host
+  // must not leak into the result as if the user had specified it.
+  const hasAuthority = /^[a-z][a-z0-9+.-]*:\/\//i.test(str)
+
   try {
     try {
       result = new URL(str, 'postgres://base')
@@ -50,7 +54,10 @@ function parse(str, options = {}) {
     config.client_encoding = result.searchParams.get('encoding')
     return config
   }
-  const hostname = (dummyHost ? '' : result.hostname).replace(/^\[(.+)\]$/, '$1')
+  const hostname = (dummyHost || (!hasAuthority && result.hostname === 'base') ? '' : result.hostname).replace(
+    /^\[(.+)\]$/,
+    '$1'
+  )
   if (!config.host) {
     // Only set the host if there is no equivalent query param.
     config.host = decodeURIComponent(hostname)
