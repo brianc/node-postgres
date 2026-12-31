@@ -129,6 +129,17 @@ describe('parse', function () {
     const relative = 'different_db_on_default_host'
     const subject = parse(relative)
     subject.database?.should.equal('different_db_on_default_host')
+    subject.host?.should.equal('')
+  })
+
+  it('relative url with only query parameters has no host', function () {
+    const subject = parse('?application_name=TheApp')
+    subject.application_name?.should.equal('TheApp')
+    subject.host?.should.equal('')
+  })
+
+  it('explicit host named base is preserved', function () {
+    parse('postgres://base/dbname').host?.should.equal('base')
   })
 
   it('no pathname returns null database', function () {
