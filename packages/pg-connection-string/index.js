@@ -45,7 +45,7 @@ function parse(str, options = {}) {
   config.password = config.password || decodeURIComponent(result.password)
 
   if (result.protocol == 'socket:') {
-    config.host = decodeURI(result.pathname)
+    config.host = decodeURIComponent(result.pathname)
     config.database = result.searchParams.get('db')
     config.client_encoding = result.searchParams.get('encoding')
     return config
