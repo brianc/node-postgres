@@ -54,7 +54,10 @@ function parse(str, options = {}) {
     config.client_encoding = result.searchParams.get('encoding')
     return config
   }
-  const hostname = (dummyHost || (!hasAuthority && result.hostname === 'base') ? '' : result.hostname).replace(/^\[(.+)\]$/, '$1')
+  const hostname = (dummyHost || (!hasAuthority && result.hostname === 'base') ? '' : result.hostname).replace(
+    /^\[(.+)\]$/,
+    '$1'
+  )
   if (!config.host) {
     // Only set the host if there is no equivalent query param.
     config.host = decodeURIComponent(hostname)
