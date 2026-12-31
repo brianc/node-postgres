@@ -20,6 +20,57 @@ class IdleItem {
 class PendingItem {
   constructor(callback) {
     this.callback = callback
+    this.queued = false
+    this.prev = null
+    this.next = null
+  }
+}
+
+// First-in first-out queue of PendingItems. This is a linked list because removing the first element
+// of a large array (more than about 10,000 elements in V8) moves all of the remaining ones.
+class PendingQueue {
+  constructor() {
+    this.length = 0
+    this.head = null
+    this.tail = null
+  }
+
+  push(item) {
+    item.queued = true
+    item.prev = this.tail
+    if (this.tail) {
+      this.tail.next = item
+    } else {
+      this.head = item
+    }
+    this.tail = item
+    this.length++
+  }
+
+  shift() {
+    const item = this.head
+    this.remove(item)
+    return item
+  }
+
+  // does nothing if the item is not waiting in the queue anymore
+  remove(item) {
+    if (!item.queued) {
+      return
+    }
+    if (item.prev) {
+      item.prev.next = item.next
+    } else {
+      this.head = item.next
+    }
+    if (item.next) {
+      item.next.prev = item.prev
+    } else {
+      this.tail = item.prev
+    }
+    item.queued = false
+    item.prev = item.next = null
+    this.length--
   }
 }
 
@@ -102,7 +153,7 @@ class Pool extends EventEmitter {
     this._clients = []
     this._idle = []
     this._expired = new WeakSet()
-    this._pendingQueue = []
+    this._pendingQueue = new PendingQueue()
     this._endCallback = undefined
     this.ending = false
     this.ended = false
@@ -217,9 +268,9 @@ class Pool extends EventEmitter {
 
       // set connection timeout on checking out an existing client
       const tid = setTimeout(() => {
-        // remove the callback from pending waiters because
-        // we're going to call it with a timeout error
-        removeWhere(this._pendingQueue, (i) => i.callback === queueCallback)
+        // remove the item from pending waiters because
+        // we're going to call its callback with a timeout error
+        this._pendingQueue.remove(pendingItem)
         pendingItem.timedOut = true
         response.callback(new Error('timeout exceeded when trying to connect'))
       }, this.options.connectionTimeoutMillis)
