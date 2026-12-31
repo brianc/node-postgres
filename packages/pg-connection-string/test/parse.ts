@@ -62,6 +62,17 @@ describe('parse', function () {
     subject.database?.should.equal('mydb')
   })
 
+  it('decodes reserved characters in a Unix socket path without changing the query', function () {
+    const subject = parse('socket:/var/run/pg%23blue%3F1?db=mydb')
+    expect(subject.host).to.equal('/var/run/pg#blue?1')
+    expect(subject.database).to.equal('mydb')
+  })
+
+  it('decodes a Unix socket path with user info exactly once', function () {
+    const subject = parse('socket://brian:pw@/var/run/pg%2B%2523?db=mydb')
+    expect(subject.host).to.equal('/var/run/pg+%23')
+  })
+
   it('password contains  < and/or >  characters', function () {
     const sourceConfig = {
       user: 'brian',
