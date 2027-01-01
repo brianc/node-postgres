@@ -129,6 +129,15 @@ describe('parse', function () {
     const relative = 'different_db_on_default_host'
     const subject = parse(relative)
     subject.database?.should.equal('different_db_on_default_host')
+    subject.host?.should.equal('')
+  })
+
+  it('relative url does not inherit a host from the base url', function () {
+    parse('fooBar').host?.should.equal('')
+    parse('base').database?.should.equal('base')
+    parse('base').host?.should.equal('')
+    // a host actually named "base" in an absolute url is still a host
+    parse('postgres://base/db').host?.should.equal('base')
   })
 
   it('no pathname returns null database', function () {
