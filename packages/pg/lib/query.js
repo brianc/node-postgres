@@ -155,6 +155,15 @@ class Query extends EventEmitter {
     if (typeof this.text !== 'string' && typeof this.name !== 'string') {
       return new Error('A query must have either text or a name. Supplying neither is unsupported.')
     }
+    // Query text and prepared statement names are sent as null-terminated
+    // strings in the wire protocol, so a null byte would truncate the string
+    // and desynchronize the message stream. Reject them instead of sending.
+    if (typeof this.text === 'string' && this.text.indexOf('\0') !== -1) {
+      return new Error('Query text must not contain null bytes')
+    }
+    if (typeof this.name === 'string' && this.name.indexOf('\0') !== -1) {
+      return new Error('Query name must not contain null bytes')
+    }
     const previous = connection.parsedStatements[this.name] || connection.submittedNamedStatements[this.name]
     if (this.text && previous && this.text !== previous) {
       return new Error(`Prepared statements must be unique - '${this.name}' was used for a different statement`)
