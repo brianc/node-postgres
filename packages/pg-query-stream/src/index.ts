@@ -12,6 +12,7 @@ interface QueryStreamConfig {
 class QueryStream extends Readable implements Submittable {
   cursor: any
   _result: any
+  _callbackCalled: boolean
 
   callback: Function
   handleRowDescription: Function
@@ -26,13 +27,14 @@ class QueryStream extends Readable implements Submittable {
     const { batchSize, highWaterMark = 100 } = config
 
     super({ objectMode: true, autoDestroy: true, highWaterMark: batchSize || highWaterMark })
+    this._callbackCalled = false
     this.cursor = new Cursor(text, values, config)
     this.cursor
       .on('end', (result) => {
-        this.callback && this.callback(null, result)
+        this._invokeCallback(null, result)
       })
       .on('error', (err) => {
-        this.callback && this.callback(err)
+        this._invokeCallback(err)
       })
 
     // delegate Submittable callbacks to cursor
@@ -52,9 +54,24 @@ class QueryStream extends Readable implements Submittable {
     this.cursor.submit(connection)
   }
 
+  // The pg client wraps `callback` to clear its query_timeout timer, so it
+  // must be invoked exactly once on every completion path. Cursor 'end' and
+  // 'error' cover normal completion, but destroying the stream early emits
+  // neither, which left the timer running (and later firing a spurious
+  // "Query read timeout") after the stream had already closed.
+  private _invokeCallback(err: Error | null, result?: any) {
+    if (this._callbackCalled) return
+    this._callbackCalled = true
+    this.callback && this.callback(err, result)
+  }
+
   public _destroy(_err: Error, cb: Function) {
     this.cursor.close((err?: Error) => {
-      cb(err || _err)
+      try {
+        this._invokeCallback(_err || err || null, this._result)
+      } finally {
+        cb(err || _err)
+      }
     })
   }
 
