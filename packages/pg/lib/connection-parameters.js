@@ -57,7 +57,16 @@ class ConnectionParameters {
     // if the config has a connectionString defined, parse IT into the config we use
     // this will override other default values with what is stored in connectionString
     if (config.connectionString) {
-      config = Object.assign({}, config, parse(config.connectionString))
+      const parsed = parse(config.connectionString)
+      // Values the connection string does not specify parse as empty, and
+      // should not override explicitly configured values (e.g. a bare
+      // database name has no host, so an explicit host must be kept).
+      for (const key of Object.keys(parsed)) {
+        if (parsed[key] === '' || parsed[key] === null || parsed[key] === undefined) {
+          delete parsed[key]
+        }
+      }
+      config = Object.assign({}, config, parsed)
     }
 
     this.user = val('user', config)
