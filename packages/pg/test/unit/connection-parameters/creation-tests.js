@@ -111,6 +111,29 @@ suite.test('ConnectionParameters initializing from config and config.connectionS
   assert.equal(subject4.ssl, true)
 })
 
+suite.test('ConnectionParameters with a bare database name as connectionString', function () {
+  const subject = new ConnectionParameters({ connectionString: 'fooBar' })
+  assert.equal(subject.database, 'fooBar')
+  assert.equal(subject.host, defaults.host)
+})
+
+suite.test('ConnectionParameters bare database name connectionString keeps explicit host', function () {
+  const subject = new ConnectionParameters({ host: 'explicit.example', connectionString: 'fooBar' })
+  assert.equal(subject.database, 'fooBar')
+  assert.equal(subject.host, 'explicit.example')
+})
+
+suite.test('ConnectionParameters bare database name connectionString uses PGHOST', function () {
+  process.env.PGHOST = 'env.example'
+  try {
+    const subject = new ConnectionParameters({ connectionString: 'fooBar' })
+    assert.equal(subject.database, 'fooBar')
+    assert.equal(subject.host, 'env.example')
+  } finally {
+    delete process.env.PGHOST
+  }
+})
+
 suite.test('escape spaces if present', function () {
   const subject = new ConnectionParameters('postgres://localhost/post gres')
   assert.equal(subject.database, 'post gres')

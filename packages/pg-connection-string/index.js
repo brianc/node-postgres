@@ -24,10 +24,12 @@ function parse(str, options = {}) {
 
   try {
     try {
-      result = new URL(str, 'postgres://base')
+      // The base has no host, so a relative string (e.g. just a database
+      // name) resolves with an empty host instead of inheriting one.
+      result = new URL(str, 'postgres://')
     } catch (e) {
       // The URL is invalid so try again with a dummy host
-      result = new URL(str.replace('@/', '@___DUMMY___/'), 'postgres://base')
+      result = new URL(str.replace('@/', '@___DUMMY___/'), 'postgres://')
       dummyHost = true
     }
   } catch (err) {
