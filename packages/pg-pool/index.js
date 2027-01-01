@@ -103,6 +103,7 @@ class Pool extends EventEmitter {
     this._idle = []
     this._expired = new WeakSet()
     this._pendingQueue = []
+    this._pendingClientEnds = 0
     this._endCallback = undefined
     this.ending = false
     this.ended = false
@@ -133,11 +134,17 @@ class Pool extends EventEmitter {
     if (this.ending) {
       this.log('pulse queue on ending')
       if (this._idle.length) {
-        this._idle.slice().map((item) => {
+        // Clear the idle list up front: a client whose end() settles
+        // synchronously re-enters _pulseQueue via _remove, and must not
+        // cause the remaining idle clients to be removed twice.
+        const idle = this._idle.slice()
+        this._idle = []
+        idle.map((item) => {
+          clearTimeout(item.timeoutId)
           this._remove(item.client)
         })
       }
-      if (!this._clients.length) {
+      if (!this.ended && !this._clients.length && !this._pendingClientEnds) {
         this.ended = true
         this._endCallback()
       }
@@ -177,14 +184,43 @@ class Pool extends EventEmitter {
     }
 
     this._clients = this._clients.filter((c) => c !== client)
-    const context = this
-    client.end(() => {
-      context.emit('remove', client)
-
-      if (typeof callback === 'function') {
-        callback()
+    this._pendingClientEnds++
+    let clientEndSettled = false
+    const onClientEnd = () => {
+      if (clientEndSettled) {
+        return
       }
-    })
+      clientEndSettled = true
+      this._pendingClientEnds--
+      try {
+        this.emit('remove', client)
+
+        if (typeof callback === 'function') {
+          callback()
+        }
+      } finally {
+        // Removals without a callback (e.g. idle clients removed by
+        // pool.end()) still need to drive the pool to its ended state
+        // once the last client has actually finished ending.
+        if (this.ending) {
+          this._pulseQueue()
+        }
+      }
+    }
+    try {
+      const result = client.end(onClientEnd)
+      // Support clients whose end() settles via a returned promise
+      // instead of (or in addition to) invoking the callback.
+      if (result && typeof result.then === 'function') {
+        result.then(onClientEnd, onClientEnd)
+      }
+    } catch (err) {
+      if (!clientEndSettled) {
+        clientEndSettled = true
+        this._pendingClientEnds--
+      }
+      throw err
+    }
   }
 
   connect(cb) {
