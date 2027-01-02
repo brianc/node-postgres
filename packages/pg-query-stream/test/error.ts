@@ -190,4 +190,34 @@ describe('error recovery', () => {
     assert.equal(error.message, 'Query read timeout')
     await client.end()
   })
+
+  it('releases the query_timeout timer when the stream is destroyed early', async () => {
+    const client = new Client({ query_timeout: 200 })
+    await client.connect()
+
+    const stream = new QueryStream('SELECT pg_sleep(1)')
+    const callbackErrors: Array<Error | null> = []
+    // @types/pg only declares the one-argument query(submittable) overload,
+    // so pass the callback via the stream instead of client.query(stream, cb).
+    // The client still wraps it to clear the query_timeout timer.
+    stream.callback = (err: Error | null) => {
+      callbackErrors.push(err)
+    }
+    client.query(stream)
+    stream.on('data', () => {})
+
+    // Let the query start executing on the server, then destroy the stream
+    // while it is still running. Closing the portal only completes once
+    // pg_sleep finishes, so the callback must fire on destroy, not on close.
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    const closed = new Promise((resolve) => stream.on('close', resolve))
+    stream.destroy()
+
+    // Wait past query_timeout: a leaked timer would fire here and invoke
+    // the callback with "Query read timeout" after the stream was destroyed.
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    assert.deepStrictEqual(callbackErrors, [null])
+    await closed
+    await client.end()
+  })
 })
