@@ -203,13 +203,13 @@ describe('error recovery', () => {
     stream.callback = (err: Error | null) => {
       callbackErrors.push(err)
     }
-      client.query(stream)
+    client.query(stream)
     stream.on('data', () => {})
 
     // Let the query start executing on the server, then destroy the stream
     // while it is still running. Closing the portal only completes once
     // pg_sleep finishes, so the callback must fire on destroy, not on close.
-  await new Promise((resolve) => setTimeout(resolve, 100))
+    await new Promise((resolve) => setTimeout(resolve, 100))
     const closed = new Promise((resolve) => stream.on('close', resolve))
     stream.destroy()
 
