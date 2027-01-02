@@ -132,14 +132,39 @@ class Pool extends EventEmitter {
     }
     if (this.ending) {
       this.log('pulse queue on ending')
-      if (this._idle.length) {
+      // Work accepted before end() was called is drained, not dropped:
+      // hand idle clients to queued waiters before removing any client.
+      while (this._pendingQueue.length && this._idle.length) {
+        const pendingItem = this._pendingQueue.shift()
+        const idleItem = this._idle.pop()
+        clearTimeout(idleItem.timeoutId)
+        const client = idleItem.client
+        client.ref && client.ref()
+        this._acquireClient(client, pendingItem, idleItem.idleListener, false)
+        if (this.ended) {
+          return
+        }
+      }
+      if (!this._pendingQueue.length && this._idle.length) {
         this._idle.slice().map((item) => {
           this._remove(item.client)
         })
       }
       if (!this._clients.length) {
-        this.ended = true
-        this._endCallback()
+        // No client remains that could serve a queued waiter (for example
+        // the last checked-out client was released with an error), so
+        // settle those waiters with an error instead of dropping them.
+        const err = new Error('Cannot use a pool after calling end on the pool')
+        while (this._pendingQueue.length) {
+          const pendingItem = this._pendingQueue.shift()
+          if (!pendingItem.timedOut) {
+            pendingItem.callback(err, undefined, NOOP)
+          }
+        }
+        if (!this.ended) {
+          this.ended = true
+          this._endCallback()
+        }
       }
       return
     }
@@ -389,7 +414,16 @@ class Pool extends EventEmitter {
     this.emit('release', err, client)
 
     // TODO(bmc): expose a proper, public interface _queryable and _ending
-    if (err || this.ending || !client._queryable || client._ending || client._poolUseCount >= this.options.maxUses) {
+    // A healthy client released while the pool is ending is still handed to
+    // a waiter queued before end() was called so that work can drain; the
+    // checks below still remove clients that are not safe to reuse.
+    if (
+      err ||
+      (this.ending && !this._pendingQueue.length) ||
+      !client._queryable ||
+      client._ending ||
+      client._poolUseCount >= this.options.maxUses
+    ) {
       if (client._poolUseCount >= this.options.maxUses) {
         this.log('remove expended client')
       }
