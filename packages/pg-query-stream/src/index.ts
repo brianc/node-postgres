@@ -66,13 +66,18 @@ class QueryStream extends Readable implements Submittable {
   }
 
   public _destroy(_err: Error, cb: Function) {
-    this.cursor.close((err?: Error) => {
-      try {
-        this._invokeCallback(_err || err || null, this._result)
-      } finally {
+// Invoke the callback immediately, not after cursor.close() completes:
+// Close/Sync are queued behind any in-flight Execute, so closing a
+// stream whose query is still running on the server only completes
+// when that query finishes, and the query_timeout timer would fire
+    // (with a spurious "Query read timeout") in the meantime.
+    try {
+      this._invokeCallback(_err || null, this._result)
+    } finally {
+      this.cursor.close((err?: Error) => {
         cb(err || _err)
-      }
-    })
+      })
+    }
   }
 
   // https://nodejs.org/api/stream.html#stream_readable_read_size_1
