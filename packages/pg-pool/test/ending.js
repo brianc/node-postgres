@@ -1,6 +1,7 @@
 'use strict'
 const co = require('co')
 const expect = require('expect.js')
+const EventEmitter = require('events').EventEmitter
 
 const describe = require('mocha').describe
 const it = require('mocha').it
@@ -47,4 +48,71 @@ describe('pool ending', () => {
     await pool.end()
     expect(completed).to.equal(20)
   })
+
+  it('pool.end() - drains a query queued behind an idle client', async () => {
+    const pool = new Pool({ Client: FakeClient })
+    await pool.query('SELECT NOW()')
+    const events = []
+    const queued = new Promise((resolve, reject) => {
+      pool.query('SELECT NOW()', (err, res) => {
+        if (err) {
+          return reject(err)
+        }
+        events.push('query')
+        resolve(res)
+      })
+    })
+    await pool.end()
+    events.push('end')
+    const res = await queued
+    expect(res.rows[0].name).to.equal('fake')
+    expect(events).to.eql(['query', 'end'])
+  })
+
+  it('pool.end() - drains a query queued behind a checked-out client', async () => {
+    const pool = new Pool({ Client: FakeClient, max: 1 })
+    const client = await pool.connect()
+    const queued = pool.query('SELECT NOW()')
+    const ended = pool.end()
+    client.release()
+    const res = await queued
+    expect(res.rows[0].name).to.equal('fake')
+    await ended
+  })
+
+  it('pool.end() - rejects a queued query when no client remains to serve it', async () => {
+    const pool = new Pool({ Client: FakeClient, max: 1 })
+    const client = await pool.connect()
+    const queued = pool.query('SELECT NOW()')
+    const ended = pool.end()
+    client.release(new Error('client is broken'))
+    let caught
+    try {
+      await queued
+    } catch (err) {
+      caught = err
+    }
+    expect(caught).to.be.an(Error)
+    expect(caught.message).to.equal('Cannot use a pool after calling end on the pool')
+    await ended
+  })
 })
+
+class FakeClient extends EventEmitter {
+  constructor() {
+    super()
+    this._queryable = true
+  }
+
+  connect(cb) {
+    process.nextTick(() => cb())
+  }
+
+  query(text, values, cb) {
+    process.nextTick(() => cb(undefined, { rows: [{ name: 'fake' }] }))
+  }
+
+  end(cb) {
+    process.nextTick(() => cb && cb())
+  }
+}
